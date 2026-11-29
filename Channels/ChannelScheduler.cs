@@ -664,15 +664,25 @@ public static class ChannelScheduler
             first = 0;
         }
 
-        // Landed on a "Part 2"? Start at its Part 1 instead.
-        while (first > 0 && PartTwoPlus.IsMatch(ordered[first].Name ?? string.Empty))
+        // Landed on a "Part 2"? Start at its Part 1 instead (at most 3 steps back).
+        var drawn = first;
+        while (first > 0 && drawn - first < 3 && PartTwoPlus.IsMatch(ordered[first].Name ?? string.Empty))
         {
             first--;
         }
 
         var block = new List<Guid>();
-        for (var k = first; k < ordered.Count && block.Count < inARow + 3; k++)
+        for (var k = first; k < ordered.Count && (block.Count < inARow + 3 || k <= drawn); k++)
         {
+            if (k <= drawn)
+            {
+                // Always run from the Part 1 through the episode actually drawn, so the drawn one leaves the deck.
+                // (Before, an unmarked Part 1 ended the block early, the Part 2 stayed on top of the deck,
+                // and the same Part 1 aired every time the show came up.)
+                block.Add(ordered[k].Id);
+                continue;
+            }
+
             if (block.Count >= inARow)
             {
                 // Past the requested count: only continue to finish a multi-part story.
