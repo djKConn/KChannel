@@ -412,6 +412,21 @@ public static class ChannelScheduler
         return candidates[^1];
     }
 
+    /// <summary>
+    /// Even mix: favor whatever has been off the air longest, with a little randomness, so every title
+    /// comes around about once per cycle instead of pure dice rolls (which cause streaks and long droughts).
+    /// </summary>
+    private static Unit RotationPick(List<Unit> candidates, ChannelState state)
+    {
+        // Shuffle first so ties (titles that never aired) break randomly; OrderBy is stable.
+        var byAge = candidates
+            .OrderBy(_ => Random.Shared.Next())
+            .OrderBy(u => state.LastAired.TryGetValue(u.Id.ToString("N"), out var t) ? t : DateTime.MinValue)
+            .ToList();
+        var window = Math.Max(1, (int)Math.Ceiling(byAge.Count / 3.0));
+        return byAge[Random.Shared.Next(window)];
+    }
+
     /// <summary>Pick the next program: shows rotate (no repeats within <see cref="ShowGap"/>), episodes shuffle across seasons, movies wait 2 days.</summary>
     private static List<Entry> Next(QuasiChannel channel, ChannelState state, DateTime start)
     {
@@ -436,7 +451,7 @@ public static class ChannelScheduler
         Unit pick;
         if (eligible.Count > 0)
         {
-            pick = channel.Weights is { } w ? WeightedPick(eligible, w) : eligible[Random.Shared.Next(eligible.Count)];
+            pick = channel.Weights is { } w ? WeightedPick(eligible, w) : RotationPick(eligible, state);
         }
         else
         {
@@ -607,6 +622,14 @@ public static class ChannelScheduler
         if (deck.Count == 0)
         {
             deck.AddRange(allIds.OrderBy(_ => Random.Shared.Next()));
+
+            // Don't let a new cycle open with the episode that just closed the last one.
+            var lastEp = state.Entries.LastOrDefault(e => e.UnitId == seriesId)?.ItemId;
+            if (deck.Count > 1 && lastEp is { } le && deck[0] == le)
+            {
+                deck.RemoveAt(0);
+                deck.Add(le);
+            }
         }
 
         state.Known[key] = allIds;
@@ -635,6 +658,11 @@ public static class ChannelScheduler
                 {
                     break;
                 }
+            }
+            else if (block.Count > 0 && !deck.Contains(ordered[k].Id))
+            {
+                // Next episode already aired this cycle: end the block early instead of re-airing it.
+                break;
             }
 
             block.Add(ordered[k].Id);
