@@ -607,6 +607,20 @@ public static class ChannelScheduler
         @"\((2|3|two|three|ii|iii)\)\s*$|\bpart\s*(2|3|two|three|ii|iii)\b|\bpt\.?\s*[23]\b",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
 
+    /// <summary>Title with any part marker removed, lowercased, letters and digits only ("Ron & Tammy: Part Two" → "ronandtammy").</summary>
+    private static string StoryBase(string? name)
+    {
+        var s = PartTwoPlus.Replace(PartOne.Replace((name ?? string.Empty).Replace("&", " and "), " "), " ");
+        return new string(s.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
+    }
+
+    /// <summary>True when two episode titles are parts of the same multi-part story.</summary>
+    private static bool SameStory(string? a, string? b)
+    {
+        var x = StoryBase(a);
+        return x.Length > 0 && x == StoryBase(b);
+    }
+
     /// <summary>
     /// Shuffle-deck per show (every episode airs before repeats), but play <paramref name="inARow"/> consecutive
     /// episodes from where the draw lands. Multi-part episodes ("Part 1/2", "(1)/(2)") are always kept together.
@@ -664,9 +678,12 @@ public static class ChannelScheduler
             first = 0;
         }
 
-        // Landed on a "Part 2"? Start at its Part 1 instead (at most 3 steps back).
+        // Landed on a "Part 2"? Start at its Part 1 instead, but only when the episode before it really is
+        // the same story ("The Wedding" / "The Wedding (2)"), never an unrelated episode that happens to sit there.
         var drawn = first;
-        while (first > 0 && drawn - first < 3 && PartTwoPlus.IsMatch(ordered[first].Name ?? string.Empty))
+        while (first > 0 && drawn - first < 3
+            && PartTwoPlus.IsMatch(ordered[first].Name ?? string.Empty)
+            && SameStory(ordered[first - 1].Name, ordered[first].Name))
         {
             first--;
         }
@@ -686,9 +703,8 @@ public static class ChannelScheduler
             if (block.Count >= inARow)
             {
                 // Past the requested count: only continue to finish a multi-part story.
-                var prev = ordered[k - 1].Name ?? string.Empty;
-                var prevIsPart = PartOne.IsMatch(prev) || PartTwoPlus.IsMatch(prev);
-                if (!prevIsPart || !PartTwoPlus.IsMatch(ordered[k].Name ?? string.Empty))
+                var cur = ordered[k].Name ?? string.Empty;
+                if (!PartTwoPlus.IsMatch(cur) || !SameStory(ordered[k - 1].Name, cur))
                 {
                     break;
                 }
