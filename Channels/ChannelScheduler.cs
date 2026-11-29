@@ -66,6 +66,9 @@ public static class ChannelScheduler
     private static readonly TimeSpan MovieNoRepeat = TimeSpan.FromDays(2);
     private const int ShowGap = 2;
 
+    /// <summary>Shortest time before a show may start re-airing episodes it has already run through.</summary>
+    private static readonly TimeSpan MinCycle = TimeSpan.FromDays(7);
+
     private static readonly object Gate = new();
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = false };
     private static readonly Dictionary<string, ChannelState> States = new(StringComparer.OrdinalIgnoreCase);
@@ -293,6 +296,12 @@ public static class ChannelScheduler
         }
 
         state.LastOrderedItem = state.Entries.Count > 0 ? state.Entries[^1].ItemId : null;
+
+        // Run-throughs that began inside the discarded plan now begin where the new plan starts.
+        foreach (var k in state.CycleStarted.Where(kv => kv.Value > schedTime).Select(kv => kv.Key).ToList())
+        {
+            state.CycleStarted[k] = schedTime;
+        }
     }
 
     /// <summary>Fingerprint of a channel's content (titles + episode counts) to notice library changes.</summary>
@@ -447,7 +456,21 @@ public static class ChannelScheduler
 
         bool MovieOk(Unit u) => u.IsSeries || !state.LastAired.TryGetValue(u.Id.ToString("N"), out var t) || start - t >= MovieNoRepeat;
 
-        var eligible = pool.Where(u => !recent.Contains(u.Id) && MovieOk(u)).ToList();
+        // A show that has aired every episode rests until its last run-through is MinCycle old,
+        // so a top-ranked or short show can't loop the same episodes every day or two.
+        bool Rested(Unit u)
+        {
+            if (!u.IsSeries)
+            {
+                return true;
+            }
+
+            var key = u.Id.ToString("N");
+            var deckLeft = state.Decks.TryGetValue(key, out var d) && d.Count > 0;
+            return deckLeft || !state.CycleStarted.TryGetValue(key, out var began) || start - began >= MinCycle;
+        }
+
+        var eligible = pool.Where(u => !recent.Contains(u.Id) && MovieOk(u) && Rested(u)).ToList();
         Unit pick;
         if (eligible.Count > 0)
         {
@@ -465,7 +488,7 @@ public static class ChannelScheduler
             pick = fallback.OrderBy(u => state.LastAired.TryGetValue(u.Id.ToString("N"), out var t) ? t : DateTime.MinValue).First();
         }
 
-        var itemIds = pick.IsSeries ? DrawEpisodeBlock(state, pick.Id, channel.BlockFor(pick.Id)) : new List<Guid> { pick.Id };
+        var itemIds = pick.IsSeries ? DrawEpisodeBlock(state, pick.Id, channel.BlockFor(pick.Id), start) : new List<Guid> { pick.Id };
 
         state.Recent.Add(pick.Id);
         if (state.Recent.Count > 20)
@@ -588,7 +611,7 @@ public static class ChannelScheduler
     /// Shuffle-deck per show (every episode airs before repeats), but play <paramref name="inARow"/> consecutive
     /// episodes from where the draw lands. Multi-part episodes ("Part 1/2", "(1)/(2)") are always kept together.
     /// </summary>
-    private static List<Guid> DrawEpisodeBlock(ChannelState state, Guid seriesId, int inARow)
+    private static List<Guid> DrawEpisodeBlock(ChannelState state, Guid seriesId, int inARow, DateTime start)
     {
         var key = seriesId.ToString("N");
         var ordered = (_index!.EpisodesBySeries.TryGetValue(seriesId, out var eps) ? eps : Array.Empty<MediaBrowser.Controller.Entities.TV.Episode>())
@@ -622,6 +645,7 @@ public static class ChannelScheduler
         if (deck.Count == 0)
         {
             deck.AddRange(allIds.OrderBy(_ => Random.Shared.Next()));
+            state.CycleStarted[key] = start;
 
             // Don't let a new cycle open with the episode that just closed the last one.
             var lastEp = state.Entries.LastOrDefault(e => e.UnitId == seriesId)?.ItemId;
@@ -745,6 +769,9 @@ public static class ChannelScheduler
 
         /// <summary>Episodes each show had when its deck was last filled (to spot new ones).</summary>
         public Dictionary<string, List<Guid>> Known { get; set; } = new();
+
+        /// <summary>When each show's current run-through of its episodes began (schedule time).</summary>
+        public Dictionary<string, DateTime> CycleStarted { get; set; } = new();
 
         /// <summary>Content fingerprint the current plan was made from.</summary>
         public string? Signature { get; set; }
