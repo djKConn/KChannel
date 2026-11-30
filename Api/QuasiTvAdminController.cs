@@ -155,6 +155,35 @@ public class QuasiTvAdminController : ControllerBase
         public string? Tagline { get; set; }
     }
 
+    /// <summary>A time block to add or update (Id empty = new).</summary>
+    public sealed class BlockRequest
+    {
+        public string? Id { get; set; }
+
+        public string? Name { get; set; }
+
+        public List<int> Days { get; set; } = new();
+
+        public string Start { get; set; } = "20:00";
+
+        public string End { get; set; } = "22:00";
+
+        public string Mode { get; set; } = "shuffle";
+
+        public List<Guid> Titles { get; set; } = new();
+
+        public List<string> Genres { get; set; } = new();
+
+        public List<SlotRequest> Lineup { get; set; } = new();
+    }
+
+    public sealed class SlotRequest
+    {
+        public string Time { get; set; } = "20:00";
+
+        public Guid TitleId { get; set; }
+    }
+
     public sealed class ShowBlockRequest
     {
         public Guid ItemId { get; set; }
@@ -305,6 +334,18 @@ public class QuasiTvAdminController : ControllerBase
             accent = o?.AccentColor ?? string.Empty,
             tagline = o?.Tagline ?? string.Empty,
             defaultAccent = Config.AccentColor,
+            blocks = (o?.Blocks ?? new List<ScheduleBlock>()).Select(b => new
+            {
+                id = b.Id,
+                name = b.Name,
+                days = b.Days,
+                start = b.Start,
+                end = b.End,
+                mode = b.Mode,
+                titles = b.Titles.Select(t => Describe(idx, t, "Block")).Where(x => x is not null),
+                genres = b.Genres.Select(e => { var (sc, gn) = ChannelRules.SplitGenre(e); return new { genre = gn, scope = sc }; }),
+                lineup = b.Lineup.OrderBy(sl => Dayparts.Minutes(sl.Time) ?? 0).Select(sl => new { time = sl.Time, title = Describe(idx, sl.TitleId, "Lineup") }).Where(x => x.title is not null)
+            }),
             weighted = o?.Weighted ?? false,
             ranking = ChannelRules.EffectiveRanking(pool.Select(u => u.Id), o?.Ranking ?? new List<Guid>(), id => items.FirstOrDefault(x => x!.id == id.ToString("N"))?.name ?? string.Empty).Select(g => g.ToString("N")),
             showBlocks = (o?.ShowBlocks ?? new List<ShowBlock>()).ToDictionary(b => b.SeriesId.ToString("N"), b => b.Count),
@@ -421,6 +462,52 @@ public class QuasiTvAdminController : ControllerBase
             o.Order = string.Equals(req.Order, "inorder", StringComparison.OrdinalIgnoreCase) ? "inorder" : "shuffle";
         }
 
+        return Changed(key);
+    }
+
+    /// <summary>Add or update a time block on a channel.</summary>
+    [HttpPost("channels/{key}/blocks")]
+    public IActionResult SaveBlock([FromRoute] string key, [FromBody] BlockRequest req)
+    {
+        if (Dayparts.Minutes(req.Start) is null || Dayparts.Minutes(req.End) is null)
+        {
+            return BadRequest(new { error = "Times must look like 20:00" });
+        }
+
+        var days = req.Days.Where(d => d >= 0 && d <= 6).Distinct().OrderBy(d => d).ToList();
+        if (days.Count == 0)
+        {
+            return BadRequest(new { error = "Pick at least one day" });
+        }
+
+        var o = Edit(key);
+        var block = string.IsNullOrWhiteSpace(req.Id) ? null : o.Blocks.FirstOrDefault(b => b.Id == req.Id);
+        if (block is null)
+        {
+            block = new ScheduleBlock { Id = Guid.NewGuid().ToString("N")[..10] };
+            o.Blocks.Add(block);
+        }
+
+        var name = (req.Name ?? string.Empty).Trim();
+        block.Name = name.Length > 60 ? name[..60] : name;
+        block.Days = days;
+        block.Start = req.Start.Trim();
+        block.End = req.End.Trim();
+        block.Mode = string.Equals(req.Mode, "lineup", StringComparison.OrdinalIgnoreCase) ? "lineup" : "shuffle";
+        block.Titles = req.Titles.Distinct().ToList();
+        block.Genres = req.Genres.Where(g => !string.IsNullOrWhiteSpace(g)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        block.Lineup = req.Lineup
+            .Where(sl => Dayparts.Minutes(sl.Time) is not null && sl.TitleId != Guid.Empty)
+            .Select(sl => new LineupSlot { Time = sl.Time.Trim(), TitleId = sl.TitleId })
+            .ToList();
+        Changed(key);
+        return Ok(new { ok = true, id = block.Id });
+    }
+
+    [HttpDelete("channels/{key}/blocks/{id}")]
+    public IActionResult DeleteBlock([FromRoute] string key, [FromRoute] string id)
+    {
+        Edit(key).Blocks.RemoveAll(b => b.Id == id);
         return Changed(key);
     }
 

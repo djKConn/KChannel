@@ -478,12 +478,24 @@ public static class ChannelScheduler
         DateTime? boundary = null;
         var tz = Banner.ResolveTimeZone(Config.TimeZoneId);
         var occ = channel.Blocks.Count > 0 ? Dayparts.Active(channel.Blocks, start, tz) : null;
+
+        // The shortest thing the regular mix can air: gaps smaller than this can't be filled.
+        var shortest = channel.Blocks.Count > 0 && channel.Pool.Count > 0
+            ? channel.Pool.Min(u => EstimatedLength(channel, state, u))
+            : TimeSpan.FromMinutes(22);
+        if (occ is null && channel.Blocks.Count > 0
+            && Dayparts.NextStart(channel.Blocks, start, tz, TimeSpan.FromHours(4)) is DateTime soon
+            && CloserToStartNow(soon - start, shortest))
+        {
+            occ = Dayparts.Active(channel.Blocks, soon, tz); // start the block a little early rather than late
+        }
+
         if (occ is { } live)
         {
             boundary = live.EndUtc;
             if (live.Block.Lineup)
             {
-                var (lineupEntries, fillUntil) = NextLineup(state, start, live, tz);
+                var (lineupEntries, fillUntil) = NextLineup(state, start, live, tz, shortest);
                 if (lineupEntries is not null)
                 {
                     return lineupEntries;
@@ -548,10 +560,19 @@ public static class ChannelScheduler
             var room = limit - start;
             if (room > TimeSpan.Zero && room < TimeSpan.FromHours(4))
             {
-                var fits = eligible.Where(u => EstimatedLength(channel, state, u) <= room + TimeSpan.FromMinutes(2)).ToList();
+                var lengths = eligible.ToDictionary(u => u.Id, u => EstimatedLength(channel, state, u));
+                var fits = eligible.Where(u => lengths[u.Id] <= room + TimeSpan.FromMinutes(2)).ToList();
                 if (fits.Count > 0)
                 {
-                    eligible = fits;
+                    // Look one step ahead: avoid leaving a gap too short for anything to fill.
+                    var clean = fits.Where(u => room - lengths[u.Id] <= TimeSpan.FromMinutes(3) || room - lengths[u.Id] >= shortest).ToList();
+                    eligible = clean.Count > 0 ? clean : fits;
+                }
+                else
+                {
+                    // Nothing fits: run over by as little as possible.
+                    var least = eligible.Min(u => lengths[u.Id]);
+                    eligible = eligible.Where(u => lengths[u.Id] <= least + TimeSpan.FromMinutes(3)).ToList();
                 }
             }
         }
@@ -601,7 +622,7 @@ public static class ChannelScheduler
     /// Lineup block: if a slot is due (its time has come and it hasn't aired in this airing), plan it, late if the
     /// program before ran over. Otherwise return when the next slot (or the block end) is, for filler until then.
     /// </summary>
-    private static (List<Entry>? Entries, DateTime Until) NextLineup(ChannelState state, DateTime start, Occurrence occ, TimeZoneInfo tz)
+    private static (List<Entry>? Entries, DateTime Until) NextLineup(ChannelState state, DateTime start, Occurrence occ, TimeZoneInfo tz, TimeSpan shortest)
     {
         var key = Dayparts.Key(occ);
         PruneLineup(state, start);
@@ -609,7 +630,8 @@ public static class ChannelScheduler
         var done = state.LineupDone.TryGetValue(key, out var d) ? d : -1;
         for (var i = done + 1; i < slots.Count; i++)
         {
-            if (slots[i].Utc > start + TimeSpan.FromMinutes(2))
+            var gap = slots[i].Utc - start;
+            if (gap > TimeSpan.FromMinutes(2) && !CloserToStartNow(gap, shortest))
             {
                 return (null, slots[i].Utc);
             }
@@ -646,6 +668,13 @@ public static class ChannelScheduler
 
         return (null, occ.EndUtc);
     }
+
+    /// <summary>
+    /// With <paramref name="gap"/> left before something scheduled and nothing shorter than <paramref name="shortest"/>
+    /// to fill it: is starting it now (early by the gap) closer to on time than filling and running over?
+    /// </summary>
+    private static bool CloserToStartNow(TimeSpan gap, TimeSpan shortest)
+        => gap < shortest && gap <= shortest - gap;
 
     /// <summary>The episode after <paramref name="after"/> in season/episode order (specials skipped), looping.</summary>
     private static Guid NextInSeries(Guid seriesId, Guid? after)

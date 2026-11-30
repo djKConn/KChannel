@@ -65,6 +65,16 @@
             #QuasiTvConfigPage .cf-switch input:checked + i::after { left:21px; }
             #QuasiTvConfigPage .cf-switch input:focus-visible + i { outline:2px solid var(--cf-blue-l); outline-offset:2px; }
             #QuasiTvConfigPage .cf-panel { background:var(--cf-card); border-radius:14px; padding:16px 20px; margin:0 0 16px; }
+            #QuasiTvConfigPage .cf-blk { display:flex; align-items:center; gap:12px; padding:10px 12px; border-radius:10px; background:rgba(255,255,255,.05); margin:0 0 8px; }
+            #QuasiTvConfigPage .cf-blk b { white-space:nowrap; }
+            #QuasiTvConfigPage .cf-blk .cf-blk-sub { color:var(--cf-dim); font-size:.9em; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+            #QuasiTvConfigPage .cf-day { border:1px solid rgba(255,255,255,.2); background:transparent; color:inherit; border-radius:8px; width:2.4em; padding:6px 0; }
+            #QuasiTvConfigPage .cf-day.on { background:var(--cf-blue); color:#00141c; border-color:var(--cf-blue); font-weight:700; }
+            #QuasiTvConfigPage .cf-tag { display:inline-flex; align-items:center; gap:6px; padding:5px 10px; border-radius:999px; background:rgba(255,255,255,.1); margin:0 6px 6px 0; font-size:.9em; }
+            #QuasiTvConfigPage .cf-tag button { border:0; background:none; color:inherit; cursor:pointer; padding:0 2px; }
+            #QuasiTvConfigPage .cf-slot { display:flex; align-items:center; gap:10px; padding:6px 8px; border-radius:8px; margin:0 0 6px; }
+            #QuasiTvConfigPage .cf-slot.sel { background:rgba(0,164,220,.18); }
+            #QuasiTvConfigPage .cf-res { display:flex; align-items:center; gap:10px; padding:6px 0; border-bottom:1px solid rgba(255,255,255,.06); }
             #QuasiTvConfigPage .cf-label { color:var(--cf-amber); font-size:.95em; }
             #QuasiTvConfigPage .cf-hint { color:var(--cf-dim); font-size:.9em; margin:4px 0 12px; }
 
@@ -327,6 +337,65 @@
                         <label style="flex:1 1 18em;display:flex;align-items:center;gap:.5em" title="Shown under the channel ID">Tagline
                             <input type="text" id="CfTagline" maxlength="80" placeholder="e.g. Comedy all day, every day" class="cf-sel" style="flex:1;min-width:10em" />
                         </label>
+                    </div>
+
+                    <!-- time-of-day programming -->
+                    <div class="cf-panel" id="CfBlocksPanel">
+                        <div class="cf-bar" style="margin-bottom:10px;">
+                            <b>Time of day</b>
+                            <span class="cf-hint" style="margin:0;">Blocks of programming on set days and hours; the regular mix plays the rest of the time.</span>
+                            <span class="cf-grow"></span>
+                            <button class="cf-btn" id="CfBlockAdd" type="button">+ Add time block</button>
+                        </div>
+                        <div id="CfBlockList"></div>
+                        <div id="CfBlockEditor" style="display:none;border-top:1px solid rgba(255,255,255,.08);padding-top:14px;margin-top:6px;">
+                            <div class="cf-bar">
+                                <label>Name <input type="text" id="CfBlkName" class="cf-in" maxlength="60" placeholder="e.g. Prime time" style="width:14em" /></label>
+                                <label>From <input type="time" id="CfBlkStart" class="cf-in" value="20:00" /></label>
+                                <label>to <input type="time" id="CfBlkEnd" class="cf-in" value="22:00" /></label>
+                            </div>
+                            <div class="cf-bar" id="CfBlkDays">
+                                <button type="button" class="cf-day" data-day="0" title="Sunday">S</button>
+                                <button type="button" class="cf-day" data-day="1" title="Monday">M</button>
+                                <button type="button" class="cf-day" data-day="2" title="Tuesday">T</button>
+                                <button type="button" class="cf-day" data-day="3" title="Wednesday">W</button>
+                                <button type="button" class="cf-day" data-day="4" title="Thursday">T</button>
+                                <button type="button" class="cf-day" data-day="5" title="Friday">F</button>
+                                <button type="button" class="cf-day" data-day="6" title="Saturday">S</button>
+                                <button type="button" class="cf-btn" data-days="1,2,3,4,5">Weekdays</button>
+                                <button type="button" class="cf-btn" data-days="0,6">Weekends</button>
+                                <button type="button" class="cf-btn" data-days="0,1,2,3,4,5,6">Every day</button>
+                            </div>
+                            <div class="cf-bar">
+                                <div class="cf-seg" id="CfBlkMode" role="group" aria-label="Block style">
+                                    <button type="button" data-val="shuffle" title="Titles shuffle within the block">Shuffle</button>
+                                    <button type="button" data-val="lineup" title="A set show at each time, next episode each airing">Lineup</button>
+                                </div>
+                                <span class="cf-hint" id="CfBlkModeHelp" style="margin:0;"></span>
+                            </div>
+                            <div id="CfBlkShuffle">
+                                <div id="CfBlkPicked" style="margin:4px 0 8px;"></div>
+                                <div class="cf-bar">
+                                    <label>Add a genre <select id="CfBlkGenre" class="cf-sel"><option value="">Choose…</option></select></label>
+                                    <select id="CfBlkGenreScope" class="cf-sel"><option value="all">Shows and movies</option><option value="shows">Shows only</option><option value="movies">Movies only</option></select>
+                                    <button type="button" class="cf-btn" id="CfBlkGenreAdd">Add genre</button>
+                                </div>
+                            </div>
+                            <div id="CfBlkLineup" style="display:none;">
+                                <div id="CfBlkSlots"></div>
+                                <button type="button" class="cf-btn" id="CfBlkSlotAdd">+ Add time slot</button>
+                            </div>
+                            <div class="cf-bar" style="margin-top:10px;">
+                                <input type="search" id="CfBlkSearch" class="cf-in" placeholder="Search shows, movies, collections…" style="flex:1;min-width:12em" />
+                            </div>
+                            <div id="CfBlkResults"></div>
+                            <div class="cf-bar" style="margin-top:12px;">
+                                <button type="button" class="cf-btn primary" id="CfBlkSave">Save block</button>
+                                <button type="button" class="cf-btn" id="CfBlkCancel">Cancel</button>
+                                <span class="cf-grow"></span>
+                                <button type="button" class="cf-btn danger" id="CfBlkDelete">Delete block</button>
+                            </div>
+                        </div>
                     </div>
 
                     <!-- one search: titles, genres, networks, tags -->
@@ -673,6 +742,7 @@
                         $('#CfAccent').value = /^#[0-9a-fA-F]{6}$/.test(d.accent || '') ? d.accent : (d.defaultAccent || '#FFC83D');
                         $('#CfAccentReset').style.display = d.accent ? '' : 'none';
                         $('#CfTagline').value = d.tagline || '';
+                        renderBlocks(d.blocks || []);
                         inOrder = d.order === 'inorder';
                         weighted = !!d.weighted;
                         ranking = (d.ranking || []).slice();
@@ -742,6 +812,201 @@
                 function saveSettings(body, msg) {
                     return send('POST', 'channels/' + current + '/settings', body).then(function () { if (msg) { toast(msg); } }, function () { toast('Something went wrong'); });
                 }
+
+
+                // ---- time-of-day blocks
+                var DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+                var blk = null, blkSel = 0, blkGenresLoaded = false, blkSearchTimer = null;
+
+                function fmt12(hm) {
+                    var p = String(hm || '').split(':'); var h = parseInt(p[0], 10), m = parseInt(p[1], 10);
+                    if (isNaN(h) || isNaN(m)) { return hm || ''; }
+                    var ap = h >= 12 ? 'PM' : 'AM'; var hh = h % 12 || 12;
+                    return hh + (m ? ':' + (m < 10 ? '0' : '') + m : '') + ' ' + ap;
+                }
+                function daysText(days) {
+                    var k = (days || []).slice().sort().join(',');
+                    if (k === '0,1,2,3,4,5,6') { return 'Every day'; }
+                    if (k === '1,2,3,4,5') { return 'Weekdays'; }
+                    if (k === '0,6') { return 'Weekends'; }
+                    return (days || []).slice().sort().map(function (d) { return DAY_NAMES[d]; }).join(', ');
+                }
+                function blockSummary(b) {
+                    if (b.mode === 'lineup') {
+                        return (b.lineup || []).map(function (s) { return fmt12(s.time) + ' ' + s.title.name; }).join(' · ') || 'Lineup (no shows yet)';
+                    }
+                    var parts = (b.titles || []).map(function (t) { return t.name; }).concat((b.genres || []).map(function (g) { return g.genre + ' (genre)'; }));
+                    return 'Shuffle: ' + (parts.join(', ') || 'nothing picked yet');
+                }
+                function renderBlocks(blocks) {
+                    $('#CfBlockList').innerHTML = blocks.map(function (b) {
+                        return '<div class="cf-blk"><b>' + esc(b.name || 'Time block') + '</b><span>' + esc(daysText(b.days)) + ' · ' + esc(fmt12(b.start)) + ' to ' + esc(fmt12(b.end)) + '</span>'
+                            + '<span class="cf-blk-sub" title="' + esc(blockSummary(b)) + '">' + esc(blockSummary(b)) + '</span>'
+                            + '<button type="button" class="cf-btn" data-blk-edit="' + esc(b.id) + '">Edit</button></div>';
+                    }).join('') || '<p class="cf-hint" style="margin:0;">No time blocks: the regular mix plays all day.</p>';
+                }
+                function openBlock(b) {
+                    blk = b ? JSON.parse(JSON.stringify(b)) : { id: '', name: '', days: [1, 2, 3, 4, 5], start: '20:00', end: '22:00', mode: 'shuffle', titles: [], genres: [], lineup: [] };
+                    blkSel = 0;
+                    $('#CfBlkName').value = blk.name || '';
+                    $('#CfBlkStart').value = blk.start || '20:00';
+                    $('#CfBlkEnd').value = blk.end || '22:00';
+                    $('#CfBlkDelete').style.display = blk.id ? '' : 'none';
+                    $('#CfBlkSearch').value = '';
+                    $('#CfBlkResults').innerHTML = '';
+                    $('#CfBlockEditor').style.display = '';
+                    if (!blkGenresLoaded) {
+                        blkGenresLoaded = true;
+                        getJson('genres').then(function (list) {
+                            $('#CfBlkGenre').innerHTML = '<option value="">Choose…</option>' + list.map(function (g) { return '<option value="' + esc(g.name) + '">' + esc(g.name) + ' (' + (g.shows + g.movies) + ')</option>'; }).join('');
+                        });
+                    }
+                    renderBlockEditor();
+                    $('#CfBlockEditor').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                }
+                function renderBlockEditor() {
+                    $$('#CfBlkDays .cf-day').forEach(function (b) { b.classList.toggle('on', blk.days.indexOf(parseInt(b.getAttribute('data-day'), 10)) >= 0); });
+                    setSeg('#CfBlkMode', blk.mode);
+                    var lineup = blk.mode === 'lineup';
+                    $('#CfBlkShuffle').style.display = lineup ? 'none' : '';
+                    $('#CfBlkLineup').style.display = lineup ? '' : 'none';
+                    $('#CfBlkModeHelp').textContent = lineup
+                        ? 'Each time slot airs its show (the next episode each time) or movie. Gaps are filled from the regular mix.'
+                        : 'The titles and genres below shuffle during the block, like the rest of the channel.';
+                    $('#CfBlkSearch').placeholder = lineup ? 'Search for a show or movie for the highlighted slot…' : 'Search shows, movies, collections to add…';
+                    $('#CfBlkPicked').innerHTML = blk.titles.map(function (t, i) {
+                        return '<span class="cf-tag">' + esc(t.name) + ' <button type="button" aria-label="Remove ' + esc(t.name) + '" data-blk-untitle="' + i + '">×</button></span>';
+                    }).concat(blk.genres.map(function (g, i) {
+                        var sc = g.scope === 'shows' ? ' shows' : g.scope === 'movies' ? ' movies' : '';
+                        return '<span class="cf-tag">Genre: ' + esc(g.genre) + sc + ' <button type="button" aria-label="Remove genre ' + esc(g.genre) + '" data-blk-ungenre="' + i + '">×</button></span>';
+                    })).join('') || '<span class="cf-hint">Nothing picked yet: search below or add a genre.</span>';
+                    $('#CfBlkSlots').innerHTML = blk.lineup.map(function (s, i) {
+                        return '<div class="cf-slot' + (i === blkSel ? ' sel' : '') + '" data-blk-slot="' + i + '">'
+                            + '<input type="time" class="cf-in" data-blk-time="' + i + '" value="' + esc(s.time) + '" />'
+                            + '<span style="flex:1">' + (s.title ? esc(s.title.name) : '<span class="cf-hint" style="margin:0">Pick a show: search below</span>') + '</span>'
+                            + '<button type="button" class="cf-btn" data-blk-unslot="' + i + '" aria-label="Remove slot">×</button></div>';
+                    }).join('') || '<p class="cf-hint">Add a time slot, then search for the show to air in it.</p>';
+                }
+                function addMinutes(hm, mins) {
+                    var p = String(hm || '20:00').split(':'); var t = (parseInt(p[0], 10) * 60 + parseInt(p[1], 10) + mins) % 1440;
+                    var h = Math.floor(t / 60), m = t % 60;
+                    return (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m;
+                }
+                function blockSearch() {
+                    var q = $('#CfBlkSearch').value.trim();
+                    if (q.length < 2) { $('#CfBlkResults').innerHTML = ''; return; }
+                    var lineup = blk && blk.mode === 'lineup';
+                    ApiClient.getItems(ApiClient.getCurrentUserId(), {
+                        SearchTerm: q, IncludeItemTypes: lineup ? 'Series,Movie' : 'BoxSet,Movie,Series', Recursive: true, Limit: 20, Fields: 'ProductionYear'
+                    }).then(function (r) {
+                        $('#CfBlkResults').innerHTML = (r.Items || []).map(function (i) {
+                            var type = i.Type === 'Series' ? 'Show' : i.Type === 'BoxSet' ? 'Collection' : i.Type;
+                            var label = lineup ? 'Use for slot' : 'Add';
+                            return '<div class="cf-res"><span style="flex:1">' + esc(i.Name) + ' <span class="cf-hint" style="margin:0">' + esc(type) + (i.ProductionYear ? ' · ' + i.ProductionYear : '') + '</span></span>'
+                                + '<button type="button" class="cf-btn" data-blk-pick="' + esc(i.Id) + '" data-name="' + esc(i.Name) + '" data-type="' + esc(type) + '">' + label + '</button></div>';
+                        }).join('') || '<p class="cf-hint">No matches.</p>';
+                    });
+                }
+
+                $('#CfBlockAdd').addEventListener('click', function () { openBlock(null); });
+                $('#CfBlockList').addEventListener('click', function (e) {
+                    var b = e.target.closest('button[data-blk-edit]');
+                    if (!b || !lastDetail) { return; }
+                    var id = b.getAttribute('data-blk-edit');
+                    openBlock((lastDetail.blocks || []).filter(function (x) { return x.id === id; })[0] || null);
+                });
+                $('#CfBlkDays').addEventListener('click', function (e) {
+                    var b = e.target.closest('button');
+                    if (!b || !blk) { return; }
+                    if (b.hasAttribute('data-days')) {
+                        blk.days = b.getAttribute('data-days').split(',').map(function (x) { return parseInt(x, 10); });
+                    } else {
+                        var d = parseInt(b.getAttribute('data-day'), 10), at = blk.days.indexOf(d);
+                        if (at >= 0) { blk.days.splice(at, 1); } else { blk.days.push(d); }
+                    }
+                    renderBlockEditor();
+                });
+                $('#CfBlkMode').addEventListener('click', function (e) {
+                    var b = e.target.closest('button[data-val]');
+                    if (!b || !blk) { return; }
+                    blk.mode = b.getAttribute('data-val');
+                    if (blk.mode === 'lineup' && blk.lineup.length === 0) { blk.lineup.push({ time: $('#CfBlkStart').value || '20:00', title: null }); blkSel = 0; }
+                    $('#CfBlkResults').innerHTML = '';
+                    renderBlockEditor();
+                });
+                $('#CfBlkSearch').addEventListener('input', function () { clearTimeout(blkSearchTimer); blkSearchTimer = setTimeout(blockSearch, 300); });
+                $('#CfBlkResults').addEventListener('click', function (e) {
+                    var b = e.target.closest('button[data-blk-pick]');
+                    if (!b || !blk) { return; }
+                    var t = { id: b.getAttribute('data-blk-pick'), name: b.getAttribute('data-name'), type: b.getAttribute('data-type') };
+                    if (blk.mode === 'lineup') {
+                        if (!blk.lineup.length) { blk.lineup.push({ time: $('#CfBlkStart').value || '20:00', title: null }); blkSel = 0; }
+                        blk.lineup[Math.min(blkSel, blk.lineup.length - 1)].title = t;
+                        // move on to the next empty slot, if any
+                        for (var i = 0; i < blk.lineup.length; i++) { if (!blk.lineup[i].title) { blkSel = i; break; } }
+                    } else if (!blk.titles.some(function (x) { return x.id === t.id; })) {
+                        blk.titles.push(t);
+                    }
+                    renderBlockEditor();
+                });
+                $('#CfBlkPicked').addEventListener('click', function (e) {
+                    var b = e.target.closest('button');
+                    if (!b || !blk) { return; }
+                    if (b.hasAttribute('data-blk-untitle')) { blk.titles.splice(parseInt(b.getAttribute('data-blk-untitle'), 10), 1); }
+                    if (b.hasAttribute('data-blk-ungenre')) { blk.genres.splice(parseInt(b.getAttribute('data-blk-ungenre'), 10), 1); }
+                    renderBlockEditor();
+                });
+                $('#CfBlkGenreAdd').addEventListener('click', function () {
+                    var g = $('#CfBlkGenre').value, sc = $('#CfBlkGenreScope').value;
+                    if (!g || !blk) { return; }
+                    if (!blk.genres.some(function (x) { return x.genre === g && x.scope === sc; })) { blk.genres.push({ genre: g, scope: sc }); }
+                    renderBlockEditor();
+                });
+                $('#CfBlkSlotAdd').addEventListener('click', function () {
+                    if (!blk) { return; }
+                    var last = blk.lineup.length ? blk.lineup[blk.lineup.length - 1].time : null;
+                    blk.lineup.push({ time: last ? addMinutes(last, 30) : ($('#CfBlkStart').value || '20:00'), title: null });
+                    blkSel = blk.lineup.length - 1;
+                    renderBlockEditor();
+                    $('#CfBlkSearch').focus();
+                });
+                $('#CfBlkSlots').addEventListener('click', function (e) {
+                    if (!blk) { return; }
+                    var x = e.target.closest('button[data-blk-unslot]');
+                    if (x) { blk.lineup.splice(parseInt(x.getAttribute('data-blk-unslot'), 10), 1); blkSel = 0; renderBlockEditor(); return; }
+                    var row = e.target.closest('[data-blk-slot]');
+                    if (row && e.target.tagName !== 'INPUT') { blkSel = parseInt(row.getAttribute('data-blk-slot'), 10); renderBlockEditor(); $('#CfBlkSearch').focus(); }
+                });
+                $('#CfBlkSlots').addEventListener('change', function (e) {
+                    var t = e.target.closest('input[data-blk-time]');
+                    if (t && blk) { blk.lineup[parseInt(t.getAttribute('data-blk-time'), 10)].time = t.value; }
+                });
+                $('#CfBlkCancel').addEventListener('click', function () { blk = null; $('#CfBlockEditor').style.display = 'none'; });
+                $('#CfBlkDelete').addEventListener('click', function () {
+                    if (!blk || !blk.id) { return; }
+                    send('DELETE', 'channels/' + current + '/blocks/' + encodeURIComponent(blk.id)).then(function () {
+                        toast('Time block deleted, guide updates shortly');
+                        blk = null; $('#CfBlockEditor').style.display = 'none'; loadDetail(current, true);
+                    });
+                });
+                $('#CfBlkSave').addEventListener('click', function () {
+                    if (!blk) { return; }
+                    blk.name = $('#CfBlkName').value.trim();
+                    blk.start = $('#CfBlkStart').value;
+                    blk.end = $('#CfBlkEnd').value;
+                    if (!blk.days.length) { toast('Pick at least one day'); return; }
+                    if (!blk.start || !blk.end) { toast('Set the start and end times'); return; }
+                    var body = {
+                        Id: blk.id || null, Name: blk.name, Days: blk.days, Start: blk.start, End: blk.end, Mode: blk.mode,
+                        Titles: blk.titles.map(function (t) { return t.id; }),
+                        Genres: blk.genres.map(function (g) { return g.scope + ':' + g.genre; }),
+                        Lineup: blk.lineup.filter(function (s) { return s.title && s.time; }).map(function (s) { return { Time: s.time, TitleId: s.title.id }; })
+                    };
+                    send('POST', 'channels/' + current + '/blocks', body).then(function () {
+                        toast('Time block saved, guide updates shortly');
+                        blk = null; $('#CfBlockEditor').style.display = 'none'; loadDetail(current, true);
+                    }, function () { toast('Couldn\'t save: check the days and times'); });
+                });
 
                 $('#CfAccent').addEventListener('change', function () {
                     var v = this.value;
