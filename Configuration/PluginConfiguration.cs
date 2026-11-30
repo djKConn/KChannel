@@ -103,6 +103,12 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>Length of the channel ID in seconds (added to the bumper).</summary>
     public int ChannelIdSeconds { get; set; } = 3;
 
+    /// <summary>Channel ID shows: Logo (channel image, else number + name) | NumberName.</summary>
+    public string ChannelIdDisplay { get; set; } = "Logo";
+
+    /// <summary>Info banner's channel block shows: Logo (channel image, else number + name) | NumberName.</summary>
+    public string BannerChannelDisplay { get; set; } = "Logo";
+
     /// <summary>Stinger volume change in dB (negative = quieter).</summary>
     public int BumperVolumeDb { get; set; } = -14;
 

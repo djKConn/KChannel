@@ -447,7 +447,8 @@ public static class Bumper
             var idS = identSecs.ToString("0.000", inv);
             var id = new List<string>();
             g.Append(CultureInfo.InvariantCulture, $"color=c=0x07090F:s={w}x{h}:r={fps}:d={idS},format=yuv420p[id0];");
-            var (idImage, _, _) = ChannelBug.Content(channel, channelLogo is not null);
+            // Its own setting, separate from the corner logo's.
+            var idImage = channelLogo is not null && !string.Equals(cfg.ChannelIdDisplay, "NumberName", StringComparison.OrdinalIgnoreCase);
             if (idImage && channelLogo is not null)
             {
                 var ll = Still(channelLogo, "idlogo", 640, 250, false, 0.15);

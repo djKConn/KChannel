@@ -102,8 +102,8 @@ public static class Banner
         string L(double v) => $"h*{G(v)}/720";
         const double Top = 720 - 44 - 148, X0 = 256;
         var midW = Math.Max(300, layoutWidth - X0 - 300);
-        var (useImage, _, _) = ChannelBug.Content(channel, logo is not null);
-        useImage = useImage && logo is not null;
+        // Its own setting, separate from the corner logo's.
+        var useImage = logo is not null && !string.Equals(cfg.BannerChannelDisplay, "NumberName", StringComparison.OrdinalIgnoreCase);
 
         // panel + channel block on the left
         sb.Append(CultureInfo.InvariantCulture, $",drawbox=x=ih*56/720:y=ih*{G(Top)}/720:w=iw-ih*112/720:h=ih*148/720:color=0x0E121A@0.88:t=fill{on}");

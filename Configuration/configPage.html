@@ -229,6 +229,10 @@
                             <h3>Info banner</h3>
                             <div class="checkboxContainer"><label><input is="emby-checkbox" type="checkbox" id="ShowBanner" /><span>Show the info banner (channel, title, progress) when tuning in</span></label></div>
                             <div class="inputContainer"><input is="emby-input" type="number" id="BannerSeconds" min="1" max="30" label="Banner length (seconds)" /></div>
+                            <div class="selectContainer"><select is="emby-select" id="BannerChannelDisplay" label="Banner's channel block shows">
+                                <option value="Logo">Channel logo (number and name when a channel has none)</option>
+                                <option value="NumberName">Channel number and name</option>
+                            </select></div>
                             <div class="inputContainer"><input is="emby-input" type="text" id="TimeZoneId" label="Time zone for the banner (e.g. America/New_York — leave empty to use the server's)" /></div>
 
                             <h3>Credits</h3>
@@ -243,6 +247,10 @@
                             <div class="inputContainer"><input is="emby-input" type="number" id="BumperVolumeDb" min="-40" max="6" label="Stinger volume (dB, negative = quieter)" /></div>
                             <div class="checkboxContainer"><label><input is="emby-checkbox" type="checkbox" id="ShowChannelId" /><span>Channel ID ("You're watching 104 LOL!") before each bumper</span></label></div>
                             <div class="inputContainer"><input is="emby-input" type="number" id="ChannelIdSeconds" min="2" max="6" label="Channel ID length (seconds, added to the bumper)" /></div>
+                            <div class="selectContainer"><select is="emby-select" id="ChannelIdDisplay" label="Channel ID shows">
+                                <option value="Logo">Channel logo (number and name when a channel has none)</option>
+                                <option value="NumberName">Channel number and name</option>
+                            </select></div>
                             <p class="cf-hint">Movies get a Feature Presentation card instead of Coming Up Next. Each channel's color and tagline are set on its own page.</p>
                             <h3>On-air look</h3>
                             <div class="checkboxContainer"><label><input is="emby-checkbox" type="checkbox" id="ShowChannelBug" /><span>Show the channel logo in the corner while programs play</span></label></div>
@@ -260,7 +268,7 @@
                                 <option value="BottomRight">Bottom right</option>
                                 <option value="BottomLeft">Bottom left</option>
                             </select></div>
-                            <p class="cf-hint">Channel logo uses the image you set on the channel in Jellyfin (Live TV, edit the channel's images). Bumpers show the same thing in their top-right corner.</p>
+                            <p class="cf-hint">Channel logo uses the image you set on the channel in Jellyfin (Live TV, edit the channel's images). Bumpers show the same thing in their top-right corner. The info banner and the channel ID have their own settings.</p>
                             <div class="inputContainer"><label for="AccentColor" style="display:block;margin-bottom:.4em">Accent color for bumpers and graphics</label><input type="color" id="AccentColor" value="#FFC83D" style="width:5em;height:2.4em;padding:0;border:0;background:none;cursor:pointer" /></div>
                             <p class="cf-hint">Your own stingers: put audio files in <code>config/plugins/configurations/CablePackage/bumper-sounds/</code> — one is picked at random.</p>
 
@@ -1137,6 +1145,8 @@
                         $('#BumperVolumeDb').value = config.BumperVolumeDb;
                         $('#ShowChannelId').checked = config.ShowChannelId !== false;
                         $('#ChannelIdSeconds').value = config.ChannelIdSeconds || 3;
+                        $('#ChannelIdDisplay').value = config.ChannelIdDisplay === 'NumberName' ? 'NumberName' : 'Logo';
+                        $('#BannerChannelDisplay').value = config.BannerChannelDisplay === 'NumberName' ? 'NumberName' : 'Logo';
                         $('#ShowChannelBug').checked = config.ShowChannelBug !== false;
                         $('#ChannelBugContent').value = config.ChannelBugContent || 'Logo';
                         $('#ChannelBugText').value = config.ChannelBugText || '';
@@ -1182,6 +1192,8 @@
                         config.BumperVolumeDb = isNaN(bv) ? -14 : bv;
                         config.ShowChannelId = $('#ShowChannelId').checked;
                         config.ChannelIdSeconds = Math.min(6, Math.max(2, parseInt($('#ChannelIdSeconds').value, 10) || 3));
+                        config.ChannelIdDisplay = $('#ChannelIdDisplay').value || 'Logo';
+                        config.BannerChannelDisplay = $('#BannerChannelDisplay').value || 'Logo';
                         config.ShowChannelBug = $('#ShowChannelBug').checked;
                         config.ChannelBugContent = $('#ChannelBugContent').value || 'Logo';
                         config.ChannelBugText = $('#ChannelBugText').value.trim();
