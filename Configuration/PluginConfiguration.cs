@@ -139,6 +139,9 @@ public class ChannelOverride
     /// <summary>Line shown under the channel ID ("Comedy all day, every day").</summary>
     public string? Tagline { get; set; }
 
+    /// <summary>Time-of-day programming: what airs on which days and hours (outside blocks, the regular mix).</summary>
+    public List<ScheduleBlock> Blocks { get; set; } = new();
+
     /// <summary>Episodes played back-to-back when a show comes up (default 1).</summary>
     public int? EpisodesInARow { get; set; }
 
@@ -200,4 +203,42 @@ public class ChannelShift
     public string ChannelId { get; set; } = string.Empty;
 
     public long ShiftTicks { get; set; }
+}
+
+/// <summary>A time block on a channel ("Weeknights 8 to 10 PM: sitcom lineup").</summary>
+public class ScheduleBlock
+{
+    public string Id { get; set; } = string.Empty;
+
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>Days it runs: 0 = Sunday … 6 = Saturday (the day the block starts).</summary>
+    public List<int> Days { get; set; } = new();
+
+    /// <summary>Local start time, "HH:mm".</summary>
+    public string Start { get; set; } = "20:00";
+
+    /// <summary>Local end time, "HH:mm"; at or before Start = runs past midnight.</summary>
+    public string End { get; set; } = "22:00";
+
+    /// <summary>"shuffle" (titles below shuffle) or "lineup" (fixed show per time slot).</summary>
+    public string Mode { get; set; } = "shuffle";
+
+    /// <summary>Shuffle: shows, movies or collections.</summary>
+    public List<Guid> Titles { get; set; } = new();
+
+    /// <summary>Shuffle: whole genres, as "scope:Genre" (scope = movies | shows | all).</summary>
+    public List<string> Genres { get; set; } = new();
+
+    /// <summary>Lineup: a show (next episode each time) or movie at each time.</summary>
+    public List<LineupSlot> Lineup { get; set; } = new();
+}
+
+/// <summary>One slot in a fixed lineup.</summary>
+public class LineupSlot
+{
+    /// <summary>Local time, "HH:mm".</summary>
+    public string Time { get; set; } = "20:00";
+
+    public Guid TitleId { get; set; }
 }

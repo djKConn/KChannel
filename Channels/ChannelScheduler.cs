@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Jellyfin.Plugin.QuasiTV.Configuration;
 using MediaBrowser.Controller.Entities;
@@ -17,8 +18,9 @@ public sealed record Slot(BaseItem Item, DateTime StartUtc, DateTime EndUtc, Tim
 /// <summary>A live channel: its definition + current content pool.</summary>
 public sealed class QuasiChannel
 {
-    public QuasiChannel(ChannelDef def, IReadOnlyList<Unit> pool, bool inOrder = false, int inARow = 1, IReadOnlyDictionary<Guid, int>? showInARow = null, IReadOnlyDictionary<Guid, double>? weights = null)
+    public QuasiChannel(ChannelDef def, IReadOnlyList<Unit> pool, bool inOrder = false, int inARow = 1, IReadOnlyDictionary<Guid, int>? showInARow = null, IReadOnlyDictionary<Guid, double>? weights = null, IReadOnlyList<BlockDef>? blocks = null)
     {
+        Blocks = blocks ?? Array.Empty<BlockDef>();
         Weights = weights;
         Def = def;
         Pool = pool;
@@ -35,6 +37,9 @@ public sealed class QuasiChannel
 
     /// <summary>Weighted mix (null = every title equally likely).</summary>
     public IReadOnlyDictionary<Guid, double>? Weights { get; }
+
+    /// <summary>Time-of-day blocks (empty = the regular mix all day).</summary>
+    public IReadOnlyList<BlockDef> Blocks { get; }
 
     public int BlockFor(Guid seriesId) => ShowInARow.TryGetValue(seriesId, out var n) && n > 0 ? Math.Clamp(n, 1, 6) : InARow;
 
@@ -110,9 +115,11 @@ public static class ChannelScheduler
                             weights = ChannelRules.RankWeights(ranked);
                         }
 
-                        return new QuasiChannel(def, pool, ChannelRules.InOrder(def, Config), o?.EpisodesInARow ?? 1, perShow, weights);
+                        var idx2 = _index;
+                        var blocks = (o?.Blocks ?? new List<ScheduleBlock>()).Select(b => Dayparts.Resolve(b, idx2)).OfType<BlockDef>().ToList();
+                        return new QuasiChannel(def, pool, ChannelRules.InOrder(def, Config), o?.EpisodesInARow ?? 1, perShow, weights, blocks);
                     })
-                    .Where(c => c.Pool.Count > 0)
+                    .Where(c => c.Pool.Count > 0 || c.Blocks.Any(b => b.Units.Count > 0 || b.Slots.Count > 0))
                     .OrderBy(c => c.Number)
                     .ToList();
                 _builtAt = DateTime.UtcNow;
@@ -271,8 +278,32 @@ public static class ChannelScheduler
         var cut = state.Entries.FindIndex(e => e.Start > schedTime);
         if (cut >= 0)
         {
+            // Lineup progress made by the discarded plan is undone (newest first).
+            foreach (var e in state.Entries.Skip(cut).Where(e => e.Lineup is not null).Reverse())
+            {
+                var hash = e.Lineup!.LastIndexOf('#');
+                if (hash > 0 && int.TryParse(e.Lineup[(hash + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out var slotNo))
+                {
+                    var occKey = e.Lineup[..hash];
+                    state.LineupDone[occKey] = Math.Min(state.LineupDone.TryGetValue(occKey, out var done) ? done : -1, slotNo - 1);
+                }
+
+                if (e.ItemId != e.UnitId)
+                {
+                    var ck = e.UnitId.ToString("N");
+                    if (e.CursorBefore is Guid before)
+                    {
+                        state.LineupCursor[ck] = before;
+                    }
+                    else
+                    {
+                        state.LineupCursor.Remove(ck);
+                    }
+                }
+            }
+
             // Episodes we'd drawn for the discarded plan go back into their show's deck.
-            foreach (var e in state.Entries.Skip(cut).Where(e => e.ItemId != e.UnitId))
+            foreach (var e in state.Entries.Skip(cut).Where(e => e.ItemId != e.UnitId && e.Lineup is null))
             {
                 if (state.Decks.TryGetValue(e.UnitId.ToString("N"), out var deck) && !deck.Contains(e.ItemId))
                 {
@@ -311,7 +342,8 @@ public static class ChannelScheduler
             .Select(u => u.IsSeries && _index!.EpisodesBySeries.TryGetValue(u.Id, out var eps) ? $"{u.Id:N}:{eps.Count}" : u.Id.ToString("N"))
             .OrderBy(x => x, StringComparer.Ordinal);
         var joined = string.Join(",", parts) + $"|{channel.InOrder}|{channel.InARow}|" + (channel.Weights is null ? "-" : string.Join(",", channel.Weights.OrderByDescending(k => k.Value).Select(k => k.Key.ToString("N"))))
-            + $"|b{Config.ShowBumpers}:{Config.BumperSeconds}:{Config.ShowChannelId}:{Config.ChannelIdSeconds}|c{Config.TrimCredits}:{Config.CreditsKeepSecondsTv}:{Config.CreditsKeepSecondsMovie}";
+            + $"|b{Config.ShowBumpers}:{Config.BumperSeconds}:{Config.ShowChannelId}:{Config.ChannelIdSeconds}|c{Config.TrimCredits}:{Config.CreditsKeepSecondsTv}:{Config.CreditsKeepSecondsMovie}"
+            + $"|k{Dayparts.Signature(channel.Blocks)}|z{Config.TimeZoneId}";
         return Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(joined)));
     }
 
@@ -439,16 +471,54 @@ public static class ChannelScheduler
     /// <summary>Pick the next program: shows rotate (no repeats within <see cref="ShowGap"/>), episodes shuffle across seasons, movies wait 2 days.</summary>
     private static List<Entry> Next(QuasiChannel channel, ChannelState state, DateTime start)
     {
-        if (channel.InOrder)
+        // Time-of-day blocks: a lineup slot that's due, or the block's own titles, or (before a block)
+        // a preference for programs that end by the time it starts.
+        IReadOnlyList<Unit> pool = channel.Pool;
+        var useWeights = true;
+        DateTime? boundary = null;
+        var tz = Banner.ResolveTimeZone(Config.TimeZoneId);
+        var occ = channel.Blocks.Count > 0 ? Dayparts.Active(channel.Blocks, start, tz) : null;
+        if (occ is { } live)
         {
-            var ordered = NextInOrder(channel, state, start);
-            if (ordered is not null)
+            boundary = live.EndUtc;
+            if (live.Block.Lineup)
             {
-                return new List<Entry> { ordered };
+                var (lineupEntries, fillUntil) = NextLineup(state, start, live, tz);
+                if (lineupEntries is not null)
+                {
+                    return lineupEntries;
+                }
+
+                boundary = fillUntil; // fill from the regular mix until the next slot
+            }
+            else if (live.Block.Units.Count > 0)
+            {
+                pool = live.Block.Units;
+                useWeights = false;
+            }
+        }
+        else
+        {
+            if (channel.InOrder)
+            {
+                var ordered = NextInOrder(channel, state, start);
+                if (ordered is not null)
+                {
+                    return new List<Entry> { ordered };
+                }
+            }
+
+            if (channel.Blocks.Count > 0)
+            {
+                boundary = Dayparts.NextStart(channel.Blocks, start, tz, TimeSpan.FromHours(4));
             }
         }
 
-        var pool = channel.Pool;
+        if (pool.Count == 0)
+        {
+            // A channel that only has block titles: use them between blocks too.
+            pool = channel.Blocks.SelectMany(b => b.Units.Concat(b.Slots.Select(s => s.Unit))).GroupBy(u => u.Id).Select(g => g.First()).ToList();
+        }
 
         // Weighted channels only forbid back-to-back repeats (the 2-show gap would cap the top title at 33%).
         var gap = Math.Min(channel.Weights is null ? ShowGap : 1, Math.Max(0, pool.Count - 1));
@@ -471,10 +541,25 @@ public static class ChannelScheduler
         }
 
         var eligible = pool.Where(u => !recent.Contains(u.Id) && MovieOk(u) && Rested(u)).ToList();
+
+        // Prefer something that ends by the next boundary (block start / end / next lineup slot); if nothing does, run over.
+        if (boundary is DateTime limit && eligible.Count > 1)
+        {
+            var room = limit - start;
+            if (room > TimeSpan.Zero && room < TimeSpan.FromHours(4))
+            {
+                var fits = eligible.Where(u => EstimatedLength(channel, state, u) <= room + TimeSpan.FromMinutes(2)).ToList();
+                if (fits.Count > 0)
+                {
+                    eligible = fits;
+                }
+            }
+        }
+
         Unit pick;
         if (eligible.Count > 0)
         {
-            pick = channel.Weights is { } w ? WeightedPick(eligible, w) : RotationPick(eligible, state);
+            pick = useWeights && channel.Weights is { } w ? WeightedPick(eligible, w) : RotationPick(eligible, state);
         }
         else
         {
@@ -510,6 +595,118 @@ public static class ChannelScheduler
         }
 
         return entries;
+    }
+
+    /// <summary>
+    /// Lineup block: if a slot is due (its time has come and it hasn't aired in this airing), plan it, late if the
+    /// program before ran over. Otherwise return when the next slot (or the block end) is, for filler until then.
+    /// </summary>
+    private static (List<Entry>? Entries, DateTime Until) NextLineup(ChannelState state, DateTime start, Occurrence occ, TimeZoneInfo tz)
+    {
+        var key = Dayparts.Key(occ);
+        PruneLineup(state, start);
+        var slots = Dayparts.SlotTimes(occ, tz);
+        var done = state.LineupDone.TryGetValue(key, out var d) ? d : -1;
+        for (var i = done + 1; i < slots.Count; i++)
+        {
+            if (slots[i].Utc > start + TimeSpan.FromMinutes(2))
+            {
+                return (null, slots[i].Utc);
+            }
+
+            var unit = slots[i].Unit;
+            Guid itemId;
+            Guid? before = null;
+            if (unit.IsSeries)
+            {
+                var ck = unit.Id.ToString("N");
+                before = state.LineupCursor.TryGetValue(ck, out var c) ? c : null;
+                itemId = NextInSeries(unit.Id, before);
+                state.LineupCursor[ck] = itemId;
+            }
+            else
+            {
+                itemId = unit.Id;
+            }
+
+            state.LineupDone[key] = i;
+            state.Recent.Add(unit.Id);
+            if (state.Recent.Count > 20)
+            {
+                state.Recent.RemoveAt(0);
+            }
+
+            state.LastAired[unit.Id.ToString("N")] = start;
+            Guid? prevUnit = state.Entries.Count > 0 ? state.Entries[^1].UnitId : null;
+            var e = MakeEntry(itemId, unit.Id, start, prevUnit);
+            e.Lineup = $"{key}#{i.ToString(CultureInfo.InvariantCulture)}";
+            e.CursorBefore = before;
+            return (new List<Entry> { e }, occ.EndUtc);
+        }
+
+        return (null, occ.EndUtc);
+    }
+
+    /// <summary>The episode after <paramref name="after"/> in season/episode order (specials skipped), looping.</summary>
+    private static Guid NextInSeries(Guid seriesId, Guid? after)
+    {
+        var eps = (_index!.EpisodesBySeries.TryGetValue(seriesId, out var list) ? list : Array.Empty<MediaBrowser.Controller.Entities.TV.Episode>())
+            .Where(e => (e.ParentIndexNumber ?? 1) > 0)
+            .OrderBy(e => e.ParentIndexNumber ?? 1)
+            .ThenBy(e => e.IndexNumber ?? int.MaxValue)
+            .ToList();
+        if (eps.Count == 0)
+        {
+            return seriesId;
+        }
+
+        var at = after is Guid a ? eps.FindIndex(e => e.Id == a) : -1;
+        return eps[(at + 1) % eps.Count].Id;
+    }
+
+    /// <summary>Forget lineup progress for airings more than a few days old.</summary>
+    private static void PruneLineup(ChannelState state, DateTime now)
+    {
+        if (state.LineupDone.Count < 40)
+        {
+            return;
+        }
+
+        foreach (var k in state.LineupDone.Keys.ToList())
+        {
+            var at = k.LastIndexOf('@');
+            if (at < 0 || !DateTime.TryParseExact(k[(at + 1)..], "yyyyMMddHHmm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var when) || now - when > TimeSpan.FromDays(4))
+            {
+                state.LineupDone.Remove(k);
+            }
+        }
+    }
+
+    /// <summary>Roughly how long a pick will run (its next episode or block of episodes, or the movie, plus bumper).</summary>
+    private static TimeSpan EstimatedLength(QuasiChannel channel, ChannelState state, Unit u)
+    {
+        static TimeSpan Runtime(BaseItem? item) => item?.RunTimeTicks is long t && t > 0 ? TimeSpan.FromTicks(t) : TimeSpan.FromMinutes(22);
+        var bumper = TimeSpan.FromSeconds(Config.ShowBumpers ? Math.Clamp(Config.BumperSeconds, 2, 30) + (Config.ShowChannelId ? Math.Clamp(Config.ChannelIdSeconds, 2, 6) : 0) : 0);
+        if (!u.IsSeries)
+        {
+            return Runtime(_index!.Playable.TryGetValue(u.Id, out var m) ? m : null) + bumper;
+        }
+
+        TimeSpan per;
+        if (state.Decks.TryGetValue(u.Id.ToString("N"), out var deck) && deck.Count > 0 && _index!.Playable.TryGetValue(deck[0], out var next))
+        {
+            per = Runtime(next);
+        }
+        else if (_index!.EpisodesBySeries.TryGetValue(u.Id, out var eps) && eps.Count > 0)
+        {
+            per = TimeSpan.FromTicks((long)eps.Average(e => Runtime(e).Ticks));
+        }
+        else
+        {
+            per = TimeSpan.FromMinutes(22);
+        }
+
+        return (per * channel.BlockFor(u.Id)) + bumper;
     }
 
     /// <summary>In-order mode: everything by release date (shows expanded to their episodes in order), looping.</summary>
@@ -801,10 +998,22 @@ public static class ChannelScheduler
 
         /// <summary>Content fingerprint the current plan was made from.</summary>
         public string? Signature { get; set; }
+
+        /// <summary>Lineup progress per block airing: index of the last slot planned.</summary>
+        public Dictionary<string, int> LineupDone { get; set; } = new();
+
+        /// <summary>Lineup shows: the last episode planned (the next airing plays the one after it).</summary>
+        public Dictionary<string, Guid> LineupCursor { get; set; } = new();
     }
 
     public sealed class Entry
     {
+        /// <summary>Set when a lineup slot planned this ("blockId@airing#slot").</summary>
+        public string? Lineup { get; set; }
+
+        /// <summary>The show's lineup cursor before this entry (restored if the plan is thrown away).</summary>
+        public Guid? CursorBefore { get; set; }
+
         public Guid ItemId { get; set; }
 
         public Guid UnitId { get; set; }

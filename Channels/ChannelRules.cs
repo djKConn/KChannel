@@ -299,6 +299,60 @@ public static class ChannelRules
         return units.Values.Where(u => !removed.Contains(u.Id) && !Excluded(u, idx)).ToList();
     }
 
+    /// <summary>A show or movie by id as a schedulable unit (null if it isn't in the library or is kept off channels).</summary>
+    public static Unit? TitleUnit(Guid id, LibraryIndex idx)
+    {
+        Unit? u = idx.SeriesById.ContainsKey(id) ? new Unit(id, true, "Block")
+            : idx.Playable.ContainsKey(id) ? new Unit(id, false, "Block")
+            : null;
+        return u is not null && !Excluded(u, idx) ? u : null;
+    }
+
+    /// <summary>Everything a shuffle block can air: its titles (collections expanded) and whole genres.</summary>
+    public static List<Unit> BlockUnits(ScheduleBlock block, LibraryIndex idx)
+    {
+        var units = new Dictionary<Guid, Unit>();
+        foreach (var id in block.Titles)
+        {
+            if (idx.Collections.TryGetValue(id, out var col))
+            {
+                foreach (var m in col.Members)
+                {
+                    if (TitleUnit(m, idx) is { } cu)
+                    {
+                        units.TryAdd(m, cu);
+                    }
+                }
+            }
+            else if (TitleUnit(id, idx) is { } u)
+            {
+                units.TryAdd(id, u);
+            }
+        }
+
+        foreach (var entry in block.Genres)
+        {
+            var (scope, name) = SplitGenre(entry);
+            if (scope != "shows")
+            {
+                foreach (var m in idx.Movies.Where(m => Has(m.Genres, name)))
+                {
+                    units.TryAdd(m.Id, new Unit(m.Id, false, "Block genre: " + name));
+                }
+            }
+
+            if (scope != "movies")
+            {
+                foreach (var sh in idx.Series.Where(x => Has(x.Genres, name)))
+                {
+                    units.TryAdd(sh.Id, new Unit(sh.Id, true, "Block genre: " + name));
+                }
+            }
+        }
+
+        return units.Values.Where(u => !Excluded(u, idx)).ToList();
+    }
+
     /// <summary>"movies:Comedy" -> ("movies", "Comedy"); bare "Comedy" -> ("all", "Comedy").</summary>
     public static (string Scope, string Genre) SplitGenre(string entry)
     {
