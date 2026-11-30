@@ -147,6 +147,12 @@ public class QuasiTvAdminController : ControllerBase
 
         /// <summary>Episodes in a row (1–6).</summary>
         public int? EpisodesInARow { get; set; }
+
+        /// <summary>Accent color (#RRGGBB); "" = use the global one.</summary>
+        public string? Accent { get; set; }
+
+        /// <summary>Tagline under the channel ID; "" = none.</summary>
+        public string? Tagline { get; set; }
     }
 
     public sealed class ShowBlockRequest
@@ -296,6 +302,9 @@ public class QuasiTvAdminController : ControllerBase
             enabled = ChannelRules.IsEnabled(def, Config),
             order = ChannelRules.InOrder(def, Config) ? "inorder" : "shuffle",
             inARow = o?.EpisodesInARow ?? 1,
+            accent = o?.AccentColor ?? string.Empty,
+            tagline = o?.Tagline ?? string.Empty,
+            defaultAccent = Config.AccentColor,
             weighted = o?.Weighted ?? false,
             ranking = ChannelRules.EffectiveRanking(pool.Select(u => u.Id), o?.Ranking ?? new List<Guid>(), id => items.FirstOrDefault(x => x!.id == id.ToString("N"))?.name ?? string.Empty).Select(g => g.ToString("N")),
             showBlocks = (o?.ShowBlocks ?? new List<ShowBlock>()).ToDictionary(b => b.SeriesId.ToString("N"), b => b.Count),
@@ -356,6 +365,27 @@ public class QuasiTvAdminController : ControllerBase
     public IActionResult Settings([FromRoute] string key, [FromBody] SettingsRequest req)
     {
         var o = Edit(key);
+
+        // Look-only changes (color, tagline) don't touch the schedule: save without re-planning.
+        var lookOnly = req.Accent is not null || req.Tagline is not null;
+        if (req.Accent is not null)
+        {
+            var hex = req.Accent.Trim();
+            o.AccentColor = System.Text.RegularExpressions.Regex.IsMatch(hex, "^#[0-9A-Fa-f]{6}$") ? hex.ToUpperInvariant() : null;
+        }
+
+        if (req.Tagline is not null)
+        {
+            var t = req.Tagline.Trim();
+            o.Tagline = t.Length == 0 ? null : (t.Length > 80 ? t[..80] : t);
+        }
+
+        if (lookOnly && req.Enabled is null && req.Name is null && req.Number is null && req.Weighted is null && req.EpisodesInARow is null && req.Order is null)
+        {
+            Plugin.Instance!.SaveConfiguration();
+            return Ok(new { ok = true });
+        }
+
         if (req.Enabled.HasValue)
         {
             o.Enabled = req.Enabled;

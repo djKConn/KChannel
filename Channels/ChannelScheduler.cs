@@ -311,7 +311,7 @@ public static class ChannelScheduler
             .Select(u => u.IsSeries && _index!.EpisodesBySeries.TryGetValue(u.Id, out var eps) ? $"{u.Id:N}:{eps.Count}" : u.Id.ToString("N"))
             .OrderBy(x => x, StringComparer.Ordinal);
         var joined = string.Join(",", parts) + $"|{channel.InOrder}|{channel.InARow}|" + (channel.Weights is null ? "-" : string.Join(",", channel.Weights.OrderByDescending(k => k.Value).Select(k => k.Key.ToString("N"))))
-            + $"|b{Config.ShowBumpers}:{Config.BumperSeconds}|c{Config.TrimCredits}:{Config.CreditsKeepSecondsTv}:{Config.CreditsKeepSecondsMovie}";
+            + $"|b{Config.ShowBumpers}:{Config.BumperSeconds}:{Config.ShowChannelId}:{Config.ChannelIdSeconds}|c{Config.TrimCredits}:{Config.CreditsKeepSecondsTv}:{Config.CreditsKeepSecondsMovie}";
         return Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(joined)));
     }
 
@@ -560,7 +560,7 @@ public static class ChannelScheduler
 
         // Bumper only when a different show / movie comes up (not between episodes of the same show, not on a fresh start).
         var bumper = Config.ShowBumpers && prevUnit is Guid p && p != unitId
-            ? TimeSpan.FromSeconds(Math.Clamp(Config.BumperSeconds, 2, 30)).Ticks
+            ? TimeSpan.FromSeconds(Math.Clamp(Config.BumperSeconds, 2, 30) + (Config.ShowChannelId ? Math.Clamp(Config.ChannelIdSeconds, 2, 6) : 0)).Ticks
             : 0;
 
         return new Entry { ItemId = itemId, UnitId = unitId, Start = start, Ticks = bumper + play, BumperTicks = bumper, PlayTicks = play, Trimmed = trimmed };

@@ -241,6 +241,9 @@
                             <div class="checkboxContainer"><label><input is="emby-checkbox" type="checkbox" id="ShowBumpers" /><span>"Up Next" bumper before a new show or movie</span></label></div>
                             <div class="inputContainer"><input is="emby-input" type="number" id="BumperSeconds" min="2" max="30" label="Bumper length (seconds, 2 to 30; 8 to 12 recommended)" /></div>
                             <div class="inputContainer"><input is="emby-input" type="number" id="BumperVolumeDb" min="-40" max="6" label="Stinger volume (dB, negative = quieter)" /></div>
+                            <div class="checkboxContainer"><label><input is="emby-checkbox" type="checkbox" id="ShowChannelId" /><span>Channel ID ("You're watching 104 LOL!") before each bumper</span></label></div>
+                            <div class="inputContainer"><input is="emby-input" type="number" id="ChannelIdSeconds" min="2" max="6" label="Channel ID length (seconds, added to the bumper)" /></div>
+                            <p class="cf-hint">Movies get a Feature Presentation card instead of Coming Up Next. Each channel's color and tagline are set on its own page.</p>
                             <h3>On-air look</h3>
                             <div class="checkboxContainer"><label><input is="emby-checkbox" type="checkbox" id="ShowChannelBug" /><span>Show the channel logo in the corner while programs play</span></label></div>
                             <div class="selectContainer"><select is="emby-select" id="ChannelBugContent" label="Logo shows">
@@ -307,6 +310,15 @@
                         <span class="cf-grow"></span>
                         <button class="cf-btn" id="QuasiDetailRebuild" type="button" title="Re-plan everything after what's on now — picks up new titles right away">↻ Rebuild schedule</button>
                         <button class="cf-btn primary" id="CfAddToggle" type="button">+ Add to channel</button>
+                    </div>
+                    <div class="cf-bar">
+                        <label title="Color of this channel's bumpers and channel ID">On-air color
+                            <input type="color" id="CfAccent" value="#FFC83D" style="width:3em;height:1.9em;padding:0;border:0;background:none;cursor:pointer;vertical-align:middle" />
+                        </label>
+                        <button class="cf-btn" id="CfAccentReset" type="button" title="Use the default color from Setup &amp; settings">Use default</button>
+                        <label style="flex:1 1 18em;display:flex;align-items:center;gap:.5em" title="Shown under the channel ID">Tagline
+                            <input type="text" id="CfTagline" maxlength="80" placeholder="e.g. Comedy all day, every day" class="cf-sel" style="flex:1;min-width:10em" />
+                        </label>
                     </div>
 
                     <!-- one search: titles, genres, networks, tags -->
@@ -650,6 +662,9 @@
                         $('#QuasiDetailName').value = d.name;
                         $('#QuasiDetailEnabled').checked = d.enabled;
                         $('#QuasiDetailInARow').value = String(d.inARow || 1);
+                        $('#CfAccent').value = /^#[0-9a-fA-F]{6}$/.test(d.accent || '') ? d.accent : (d.defaultAccent || '#FFC83D');
+                        $('#CfAccentReset').style.display = d.accent ? '' : 'none';
+                        $('#CfTagline').value = d.tagline || '';
                         inOrder = d.order === 'inorder';
                         weighted = !!d.weighted;
                         ranking = (d.ranking || []).slice();
@@ -719,6 +734,21 @@
                 function saveSettings(body, msg) {
                     return send('POST', 'channels/' + current + '/settings', body).then(function () { if (msg) { toast(msg); } }, function () { toast('Something went wrong'); });
                 }
+
+                $('#CfAccent').addEventListener('change', function () {
+                    var v = this.value;
+                    saveSettings({ Accent: v }, 'Channel color saved').then(function () { $('#CfAccentReset').style.display = ''; if (lastDetail) { lastDetail.accent = v; } });
+                });
+                $('#CfAccentReset').addEventListener('click', function () {
+                    saveSettings({ Accent: '' }, 'Using the default color').then(function () {
+                        $('#CfAccentReset').style.display = 'none';
+                        $('#CfAccent').value = (lastDetail && lastDetail.defaultAccent) || '#FFC83D';
+                        if (lastDetail) { lastDetail.accent = ''; }
+                    });
+                });
+                $('#CfTagline').addEventListener('change', function () {
+                    saveSettings({ Tagline: this.value.trim() }, this.value.trim() ? 'Tagline saved' : 'Tagline removed');
+                });
 
                 $('#CfOrder').addEventListener('click', function (e) {
                     var b = e.target.closest('button[data-val]');
@@ -1105,6 +1135,8 @@
                         $('#ShowBumpers').checked = config.ShowBumpers;
                         $('#BumperSeconds').value = config.BumperSeconds;
                         $('#BumperVolumeDb').value = config.BumperVolumeDb;
+                        $('#ShowChannelId').checked = config.ShowChannelId !== false;
+                        $('#ChannelIdSeconds').value = config.ChannelIdSeconds || 3;
                         $('#ShowChannelBug').checked = config.ShowChannelBug !== false;
                         $('#ChannelBugContent').value = config.ChannelBugContent || 'Logo';
                         $('#ChannelBugText').value = config.ChannelBugText || '';
@@ -1148,6 +1180,8 @@
                         config.BumperSeconds = parseInt($('#BumperSeconds').value, 10) || 8;
                         var bv = parseInt($('#BumperVolumeDb').value, 10);
                         config.BumperVolumeDb = isNaN(bv) ? -14 : bv;
+                        config.ShowChannelId = $('#ShowChannelId').checked;
+                        config.ChannelIdSeconds = Math.min(6, Math.max(2, parseInt($('#ChannelIdSeconds').value, 10) || 3));
                         config.ShowChannelBug = $('#ShowChannelBug').checked;
                         config.ChannelBugContent = $('#ChannelBugContent').value || 'Logo';
                         config.ChannelBugText = $('#ChannelBugText').value.trim();

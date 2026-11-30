@@ -95,6 +95,14 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>Corner for the logo while programs play: TopRight | TopLeft | BottomRight | BottomLeft.</summary>
     public string ChannelBugCorner { get; set; } = "TopRight";
 
+    // ---- channel ID (0.9.8)
+
+    /// <summary>"You're watching 104 LOL!" station ident before each bumper.</summary>
+    public bool ShowChannelId { get; set; } = true;
+
+    /// <summary>Length of the channel ID in seconds (added to the bumper).</summary>
+    public int ChannelIdSeconds { get; set; } = 3;
+
     /// <summary>Stinger volume change in dB (negative = quieter).</summary>
     public int BumperVolumeDb { get; set; } = -14;
 
@@ -118,6 +126,12 @@ public class ChannelOverride
 
     /// <summary>"shuffle" (default) or "inorder" (release date, looping).</summary>
     public string? Order { get; set; }
+
+    /// <summary>This channel's accent color (#RRGGBB) for its bumpers and channel ID; null = the global one.</summary>
+    public string? AccentColor { get; set; }
+
+    /// <summary>Line shown under the channel ID ("Comedy all day, every day").</summary>
+    public string? Tagline { get; set; }
 
     /// <summary>Episodes played back-to-back when a show comes up (default 1).</summary>
     public int? EpisodesInARow { get; set; }
