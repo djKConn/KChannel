@@ -234,10 +234,11 @@
 
                             <h3>Bumpers</h3>
                             <div class="checkboxContainer"><label><input is="emby-checkbox" type="checkbox" id="ShowBumpers" /><span>"Up Next" bumper before a new show or movie</span></label></div>
-                            <div class="inputContainer"><input is="emby-input" type="number" id="BumperSeconds" min="2" max="15" label="Bumper length (seconds, 8 recommended)" /></div>
+                            <div class="inputContainer"><input is="emby-input" type="number" id="BumperSeconds" min="2" max="30" label="Bumper length (seconds, 2 to 30; 8 to 12 recommended)" /></div>
                             <div class="inputContainer"><input is="emby-input" type="number" id="BumperVolumeDb" min="-40" max="6" label="Stinger volume (dB, negative = quieter)" /></div>
                             <h3>On-air look</h3>
                             <div class="checkboxContainer"><label><input is="emby-checkbox" type="checkbox" id="ShowChannelBug" /><span>Show the channel logo in the corner while programs play</span></label></div>
+                            <p class="cf-hint">Uses the image you set on the channel in Jellyfin (Live TV, edit the channel's images). Channels without one show their number and name.</p>
                             <div class="inputContainer"><label for="AccentColor" style="display:block;margin-bottom:.4em">Accent color for bumpers and graphics</label><input type="color" id="AccentColor" value="#FFC83D" style="width:5em;height:2.4em;padding:0;border:0;background:none;cursor:pointer" /></div>
                             <p class="cf-hint">Your own stingers: put audio files in <code>config/plugins/configurations/CablePackage/bumper-sounds/</code> — one is picked at random.</p>
 

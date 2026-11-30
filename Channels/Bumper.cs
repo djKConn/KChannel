@@ -22,7 +22,7 @@ public static class Bumper
     public static string SoundsDir => Path.Combine(ChannelScheduler.BaseDir(), "bumper-sounds");
 
     /// <summary>ffmpeg input + filter arguments (everything before the encoder options). Output labels: [bv] video, [ba] audio.</summary>
-    public static List<string>? Build(QuasiChannel channel, Slot slot, TimeSpan offset, int height, string workDir, out TimeSpan length)
+    public static List<string>? Build(QuasiChannel channel, Slot slot, TimeSpan offset, int height, string workDir, out TimeSpan length, string? channelLogo = null)
     {
         length = slot.Bumper - offset;
         var fonts = Banner.FontDir();
@@ -240,15 +240,22 @@ public static class Bumper
             Text(Typeset.CondBold, at, 30, Left + Typeset.Width(Typeset.CondBold, "Starts ", 30), y, accent, 1.0);
         }
 
-        // ---- channel chip, top right
+        // ---- channel, top right: the channel's own image from Jellyfin, else a number + name chip
         var num = channel.Number.ToString(inv);
-        var name = Typeset.Fit(Typeset.CondBold, channel.Name, 30, 360);
-        var numW = Typeset.Width(Typeset.CondHeavy, num, 30);
-        var nameW = Typeset.Width(Typeset.CondBold, name, 30);
-        var bx = 1280 - 44 - (numW + 20 + 10 + nameW);
-        draws.Add($"drawbox=x={Px(bx)}:y={Px(34)}:w={Px(numW + 20)}:h={Px(38)}:color={accent}:t=fill");
-        Text(Typeset.CondHeavy, num, 30, bx + 10, 38, "0x0B0F19", 0);
-        Text(Typeset.CondBold, name, 30, bx + numW + 30, 38, "white", 0);
+        if (channelLogo is not null)
+        {
+            overlays.Add((Still(channelLogo, "chlogo", 220, 64, false, 0), $"main_w-overlay_w-{Px(44)}", Px(30)));
+        }
+        else
+        {
+            var name = Typeset.Fit(Typeset.CondBold, channel.Name, 30, 360);
+            var numW = Typeset.Width(Typeset.CondHeavy, num, 30);
+            var nameW = Typeset.Width(Typeset.CondBold, name, 30);
+            var bx = 1280 - 44 - (numW + 20 + 10 + nameW);
+            draws.Add($"drawbox=x={Px(bx)}:y={Px(34)}:w={Px(numW + 20)}:h={Px(38)}:color={accent}:t=fill");
+            Text(Typeset.CondHeavy, num, 30, bx + 10, 38, "0x0B0F19", 0);
+            Text(Typeset.CondBold, name, 30, bx + numW + 30, 38, "white", 0);
+        }
 
         // ---- "LATER ON 104": the next three programs
         if (later.Count > 0)

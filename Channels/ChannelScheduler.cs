@@ -560,7 +560,7 @@ public static class ChannelScheduler
 
         // Bumper only when a different show / movie comes up (not between episodes of the same show, not on a fresh start).
         var bumper = Config.ShowBumpers && prevUnit is Guid p && p != unitId
-            ? TimeSpan.FromSeconds(Math.Clamp(Config.BumperSeconds, 2, 15)).Ticks
+            ? TimeSpan.FromSeconds(Math.Clamp(Config.BumperSeconds, 2, 30)).Ticks
             : 0;
 
         return new Entry { ItemId = itemId, UnitId = unitId, Start = start, Ticks = bumper + play, BumperTicks = bumper, PlayTicks = play, Trimmed = trimmed };

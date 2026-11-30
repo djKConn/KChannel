@@ -283,6 +283,9 @@ public class QuasiTvController : ControllerBase
         var useHw = Config.UseHardwareEncoding && System.IO.File.Exists(Config.VaapiDevice);
         var bumperBroken = false;
         var bugBroken = false;
+        var bugImageBroken = false;
+        var bugUsedImage = false;
+        var bumperLogoBroken = false;
 
         try
         {
@@ -319,16 +322,28 @@ public class QuasiTvController : ControllerBase
                 var banner = string.Empty;
                 var bug = string.Empty;
                 var bumperRun = false;
+                var bumperUsedLogo = false;
 
                 try
                 {
                     if (inBumper && !bumperBroken)
                     {
                         showBanner = false; // the bumper already says what's on
-                        var bumperArgs = Bumper.Build(channel, slot, offset, Math.Clamp(Config.MaxHeight, 360, 1080), Path.Combine(workDir, "bumper"), out _);
+                        string? bumperLogo = null;
+                        try
+                        {
+                            bumperLogo = bumperLogoBroken ? null : ChannelBug.JellyfinLogo(_library, channel);
+                        }
+                        catch (Exception)
+                        {
+                            bumperLogo = null;
+                        }
+
+                        var bumperArgs = Bumper.Build(channel, slot, offset, Math.Clamp(Config.MaxHeight, 360, 1080), Path.Combine(workDir, "bumper"), out _, bumperLogo);
                         if (bumperArgs is not null)
                         {
                             bumperRun = true;
+                            bumperUsedLogo = bumperLogo is not null;
                             _logger.LogInformation("QuasiTV: {Channel} bumper -> {Title}", channel.Name, slot.Item.Name);
                             await RunBumper(bumperArgs, streamSeconds, useHw, run.Token).ConfigureAwait(false);
                         }
@@ -360,7 +375,11 @@ public class QuasiTvController : ControllerBase
                             {
                                 try
                                 {
-                                    bug = ChannelBug.Filter(channel, workDir);
+                                    var logo = bugImageBroken ? null : ChannelBug.JellyfinLogo(_library, channel);
+                                    var maxH = Math.Clamp(Config.MaxHeight, 360, 1080);
+                                    var frameH = slot.Item.Height > 0 ? Math.Min(maxH, slot.Item.Height) : maxH;
+                                    bug = ChannelBug.Filter(channel, workDir, logo, frameH);
+                                    bugUsedImage = logo is not null && bug.Length > 0;
                                 }
                                 catch (Exception ex)
                                 {
@@ -395,6 +414,13 @@ public class QuasiTvController : ControllerBase
                 var expectedMin = TimeSpan.FromSeconds(Math.Min(3, remaining.TotalSeconds * 0.5));
                 if (ran < expectedMin)
                 {
+                    if (bumperRun && bumperUsedLogo && !bumperLogoBroken)
+                    {
+                        _logger.LogWarning("QuasiTV: bumper with the channel's logo image failed on {Channel}; using the text chip instead", channel.Name);
+                        bumperLogoBroken = true;
+                        continue;
+                    }
+
                     if (bumperRun)
                     {
                         _logger.LogWarning("QuasiTV: bumper failed on {Channel}; skipping bumpers for this stream", channel.Name);
@@ -410,8 +436,17 @@ public class QuasiTvController : ControllerBase
 
                     if (bug.Length > 0)
                     {
-                        _logger.LogWarning("QuasiTV: stream with channel logo failed on {Title}; retrying without the logo", slot.Item.Name);
-                        bugBroken = true;
+                        if (bugUsedImage)
+                        {
+                            _logger.LogWarning("QuasiTV: stream with the channel's logo image failed on {Title}; using the text logo instead", slot.Item.Name);
+                            bugImageBroken = true;
+                        }
+                        else
+                        {
+                            _logger.LogWarning("QuasiTV: stream with channel logo failed on {Title}; retrying without the logo", slot.Item.Name);
+                            bugBroken = true;
+                        }
+
                         continue;
                     }
 
