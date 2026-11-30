@@ -86,6 +86,15 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>Faint channel number + name in the corner while programs play, like a network's logo.</summary>
     public bool ShowChannelBug { get; set; } = true;
 
+    /// <summary>What the corner logo shows: Logo (channel image, else number + name) | NumberName | Number | Name | Custom.</summary>
+    public string ChannelBugContent { get; set; } = "Logo";
+
+    /// <summary>Text for <see cref="ChannelBugContent"/> = Custom (same on every channel).</summary>
+    public string ChannelBugText { get; set; } = string.Empty;
+
+    /// <summary>Corner for the logo while programs play: TopRight | TopLeft | BottomRight | BottomLeft.</summary>
+    public string ChannelBugCorner { get; set; } = "TopRight";
+
     /// <summary>Stinger volume change in dB (negative = quieter).</summary>
     public int BumperVolumeDb { get; set; } = -14;
 

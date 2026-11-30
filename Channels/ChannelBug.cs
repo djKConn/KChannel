@@ -30,7 +30,13 @@ public static class ChannelBug
             return string.Empty;
         }
 
-        if (logo is not null)
+        var (useImage, box, text) = Content(channel, logo is not null);
+        var right = !cfg.ChannelBugCorner.EndsWith("Left", StringComparison.OrdinalIgnoreCase);
+        var bottom = cfg.ChannelBugCorner.StartsWith("Bottom", StringComparison.OrdinalIgnoreCase);
+        var inv = CultureInfo.InvariantCulture;
+        string G(double v) => v.ToString("0.0", inv);
+
+        if (useImage && logo is not null)
         {
             // Copy next to the stream's temp files so the path needs no escaping inside the filter graph.
             Directory.CreateDirectory(workDir);
@@ -38,39 +44,80 @@ public static class ChannelBug
             File.Copy(logo, local, true);
             var imgW = Math.Max(32, (int)Math.Round(frameHeight * 200 / 720.0 / 2) * 2);
             var imgH = Math.Max(16, (int)Math.Round(frameHeight * 56 / 720.0 / 2) * 2);
-            return $"[cfbase];movie={local},scale={imgW}:{imgH}:force_original_aspect_ratio=decrease,format=rgba,colorchannelmixer=aa=0.75[cflogo];"
-                + "[cfbase][cflogo]overlay=x=main_w-overlay_w-main_h*36/720:y=main_h*28/720";
+            var ox = right ? "main_w-overlay_w-main_h*36/720" : "main_h*36/720";
+            var oy = bottom ? "main_h-overlay_h-main_h*28/720" : "main_h*28/720";
+            return $"[cfbase];movie={local},scale={imgW}:{imgH}:force_original_aspect_ratio=decrease:flags=lanczos,format=rgba,colorchannelmixer=aa=0.75[cflogo];"
+                + $"[cfbase][cflogo]overlay=x={ox}:y={oy}";
         }
 
         var fonts = Banner.FontDir();
-        if (fonts is null)
+        if (fonts is null || (box.Length == 0 && text.Length == 0))
         {
             return string.Empty;
         }
 
-        var inv = CultureInfo.InvariantCulture;
-        var num = channel.Number.ToString(inv);
-        var name = Typeset.Fit(Typeset.CondBold, channel.Name, 24, 260);
-
         Directory.CreateDirectory(workDir);
-        var fNum = Path.Combine(workDir, "bug-num.txt");
-        var fName = Path.Combine(workDir, "bug-name.txt");
-        File.WriteAllText(fNum, num, new UTF8Encoding(false));
-        File.WriteAllText(fName, name, new UTF8Encoding(false));
 
-        // Layout on a 720-line grid: name right-aligned 40 px from the edge, number box 8 px to its left.
-        var nameW = Typeset.Width(Typeset.CondBold, name, 24);
-        var boxW = Typeset.Width(Typeset.CondHeavy, num, 24) + 12;
-        string G(double v) => v.ToString("0.0", inv);
-        var boxX = $"iw-ih*{G(40 + nameW + 8 + boxW)}/720";
-        var numX = $"w-h*{G(40 + nameW + 8 + boxW - 6)}/720";
+        // Layout on a 720-line grid: [number box] 8 px [text], 40 px in from the side, 28 px from the top/bottom.
+        const double Size = 24, Margin = 40, Gap = 8, BoxH = 30, Edge = 28;
+        var boxW = box.Length > 0 ? Typeset.Width(Typeset.CondHeavy, box, Size) + 12 : 0;
+        var textW = text.Length > 0 ? Typeset.Width(Typeset.CondBold, text, Size) : 0;
+        var total = boxW + textW + (boxW > 0 && textW > 0 ? Gap : 0);
+
+        // x of a point `at` px from the left of the group, as an expression in the frame size.
+        string X(double at, string wv, string hv) => right
+            ? $"{wv}-{hv}*{G(Margin + total - at)}/720"
+            : $"{hv}*{G(Margin + at)}/720";
+        string Y(double fromTop, string hv) => bottom
+            ? $"{hv}-{hv}*{G(Edge + BoxH - fromTop)}/720"
+            : $"{hv}*{G(Edge + fromTop)}/720";
+
         const string Alpha = "0.6";
+        var sb = new StringBuilder();
+        if (box.Length > 0)
+        {
+            var fNum = Path.Combine(workDir, "bug-num.txt");
+            File.WriteAllText(fNum, box, new UTF8Encoding(false));
+            var heavy = Path.Combine(fonts, Typeset.Files[Typeset.CondHeavy]);
+            sb.Append(CultureInfo.InvariantCulture, $",drawbox=x={X(0, "iw", "ih")}:y={Y(0, "ih")}:w=ih*{G(boxW)}/720:h=ih*{G(BoxH)}/720:color=white@{Alpha}:t=fill");
+            sb.Append(CultureInfo.InvariantCulture, $",drawtext=fontfile={heavy}:textfile={fNum}:expansion=none:fontcolor=0x0B0F19:fontsize=h*{G(Size)}/720:x={X(6, "w", "h")}:y={Y(2, "h")}:alpha={Alpha}");
+        }
 
-        var bold = Path.Combine(fonts, Typeset.Files[Typeset.CondBold]);
-        var heavy = Path.Combine(fonts, Typeset.Files[Typeset.CondHeavy]);
-        return $",drawbox=x={boxX}:y=ih*28/720:w=ih*{G(boxW)}/720:h=ih*30/720:color=white@{Alpha}:t=fill"
-            + $",drawtext=fontfile={heavy}:textfile={fNum}:expansion=none:fontcolor=0x0B0F19:fontsize=h*24/720:x={numX}:y=h*30/720:alpha={Alpha}"
-            + $",drawtext=fontfile={bold}:textfile={fName}:expansion=none:fontcolor=white:fontsize=h*24/720:x=w-h*40/720-text_w:y=h*30/720:alpha={Alpha}:shadowcolor=black@0.5:shadowx=1:shadowy=1";
+        if (text.Length > 0)
+        {
+            var fText = Path.Combine(workDir, "bug-name.txt");
+            File.WriteAllText(fText, text, new UTF8Encoding(false));
+            var bold = Path.Combine(fonts, Typeset.Files[Typeset.CondBold]);
+            var at = boxW > 0 ? boxW + Gap : 0;
+            sb.Append(CultureInfo.InvariantCulture, $",drawtext=fontfile={bold}:textfile={fText}:expansion=none:fontcolor=white:fontsize=h*{G(Size)}/720:x={X(at, "w", "h")}:y={Y(2, "h")}:alpha={Alpha}:shadowcolor=black@0.5:shadowx=1:shadowy=1");
+        }
+
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// What to show for a channel per the settings: the image (when one exists and Logo is chosen), and/or
+    /// a number box and a text label. Shared by the corner logo and the bumper.
+    /// </summary>
+    public static (bool Image, string Box, string Text) Content(QuasiChannel channel, bool hasImage)
+    {
+        var cfg = Plugin.Instance!.Configuration;
+        var num = channel.Number.ToString(CultureInfo.InvariantCulture);
+        var name = Typeset.Fit(Typeset.CondBold, channel.Name, 24, 260);
+        switch ((cfg.ChannelBugContent ?? "Logo").Trim())
+        {
+            case "Number":
+                return (false, num, string.Empty);
+            case "Name":
+                return (false, string.Empty, name);
+            case "NumberName":
+                return (false, num, name);
+            case "Custom":
+                var custom = Typeset.Fit(Typeset.CondBold, (cfg.ChannelBugText ?? string.Empty).Trim(), 24, 260);
+                return custom.Length > 0 ? (false, string.Empty, custom) : (false, num, name);
+            default:
+                return hasImage ? (true, string.Empty, string.Empty) : (false, num, name);
+        }
     }
 
     /// <summary>

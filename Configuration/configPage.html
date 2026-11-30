@@ -218,7 +218,12 @@
                             <h3>Playback</h3>
                             <div class="inputContainer"><input is="emby-input" type="text" id="InternalUrl" label="Internal Jellyfin URL (how Jellyfin reaches itself)" /></div>
                             <div class="inputContainer"><input is="emby-input" type="number" id="RevertWindowMinutes" min="0" max="240" label="Revert window after a jump (minutes)" /></div>
+                            <div class="selectContainer"><select is="emby-select" id="MaxHeight" label="Picture quality">
+                                <option value="720">720p (lighter on the server)</option>
+                                <option value="1080">1080p (sharper text and logos)</option>
+                            </select></div>
                             <div class="inputContainer"><input is="emby-input" type="number" id="VideoBitrateKbps" min="500" max="20000" label="Channel video bitrate (kbps)" /></div>
+                            <p class="cf-hint">Suggested bitrate: about 4000 for 720p, 8000 for 1080p. Too low a bitrate makes text and logos look blocky.</p>
                             <div class="inputContainer"><input is="emby-input" type="text" id="PreferredAudioLanguages" label="Preferred audio languages (e.g. eng,en — used when a file has several audio tracks)" /></div>
 
                             <h3>Info banner</h3>
@@ -238,7 +243,21 @@
                             <div class="inputContainer"><input is="emby-input" type="number" id="BumperVolumeDb" min="-40" max="6" label="Stinger volume (dB, negative = quieter)" /></div>
                             <h3>On-air look</h3>
                             <div class="checkboxContainer"><label><input is="emby-checkbox" type="checkbox" id="ShowChannelBug" /><span>Show the channel logo in the corner while programs play</span></label></div>
-                            <p class="cf-hint">Uses the image you set on the channel in Jellyfin (Live TV, edit the channel's images). Channels without one show their number and name.</p>
+                            <div class="selectContainer"><select is="emby-select" id="ChannelBugContent" label="Logo shows">
+                                <option value="Logo">Channel logo (number and name when a channel has none)</option>
+                                <option value="NumberName">Channel number and name</option>
+                                <option value="Number">Channel number</option>
+                                <option value="Name">Channel name</option>
+                                <option value="Custom">Custom text</option>
+                            </select></div>
+                            <div class="inputContainer" id="ChannelBugTextBox"><input is="emby-input" type="text" id="ChannelBugText" maxlength="40" label="Custom text (same on every channel)" /></div>
+                            <div class="selectContainer"><select is="emby-select" id="ChannelBugCorner" label="Corner">
+                                <option value="TopRight">Top right</option>
+                                <option value="TopLeft">Top left</option>
+                                <option value="BottomRight">Bottom right</option>
+                                <option value="BottomLeft">Bottom left</option>
+                            </select></div>
+                            <p class="cf-hint">Channel logo uses the image you set on the channel in Jellyfin (Live TV, edit the channel's images). Bumpers show the same thing in their top-right corner.</p>
                             <div class="inputContainer"><label for="AccentColor" style="display:block;margin-bottom:.4em">Accent color for bumpers and graphics</label><input type="color" id="AccentColor" value="#FFC83D" style="width:5em;height:2.4em;padding:0;border:0;background:none;cursor:pointer" /></div>
                             <p class="cf-hint">Your own stingers: put audio files in <code>config/plugins/configurations/CablePackage/bumper-sounds/</code> — one is picked at random.</p>
 
@@ -1072,6 +1091,7 @@
                     ApiClient.getPluginConfiguration(pluginId).then(function (config) {
                         $('#InternalUrl').value = config.InternalUrl;
                         $('#VideoBitrateKbps').value = config.VideoBitrateKbps;
+                        $('#MaxHeight').value = config.MaxHeight >= 1080 ? '1080' : '720';
                         $('#RevertWindowMinutes').value = config.RevertWindowMinutes;
                         $('#MinGenreTitles').value = config.MinGenreTitles;
                         $('#MinNetworkShows').value = config.MinNetworkShows;
@@ -1086,6 +1106,10 @@
                         $('#BumperSeconds').value = config.BumperSeconds;
                         $('#BumperVolumeDb').value = config.BumperVolumeDb;
                         $('#ShowChannelBug').checked = config.ShowChannelBug !== false;
+                        $('#ChannelBugContent').value = config.ChannelBugContent || 'Logo';
+                        $('#ChannelBugText').value = config.ChannelBugText || '';
+                        $('#ChannelBugCorner').value = config.ChannelBugCorner || 'TopRight';
+                        $('#ChannelBugTextBox').style.display = $('#ChannelBugContent').value === 'Custom' ? '' : 'none';
                         $('#AccentColor').value = /^#[0-9a-fA-F]{6}$/.test(config.AccentColor || '') ? config.AccentColor : '#FFC83D';
                         $('#DownArrowBanner').checked = config.DownArrowBanner;
                         showUrls(config);
@@ -1096,12 +1120,17 @@
                     pollGuide();
                 });
 
+                $('#ChannelBugContent').addEventListener('change', function () {
+                    $('#ChannelBugTextBox').style.display = this.value === 'Custom' ? '' : 'none';
+                });
+
                 $('#QuasiTvConfigForm').addEventListener('submit', function (e) {
                     e.preventDefault();
                     Dashboard.showLoadingMsg();
                     ApiClient.getPluginConfiguration(pluginId).then(function (config) {
                         config.InternalUrl = $('#InternalUrl').value;
                         config.VideoBitrateKbps = parseInt($('#VideoBitrateKbps').value, 10) || 4000;
+                        config.MaxHeight = parseInt($('#MaxHeight').value, 10) || 720;
                         var rw = parseInt($('#RevertWindowMinutes').value, 10);
                         config.RevertWindowMinutes = isNaN(rw) ? 10 : rw;
                         config.MinGenreTitles = parseInt($('#MinGenreTitles').value, 10) || 15;
@@ -1120,6 +1149,9 @@
                         var bv = parseInt($('#BumperVolumeDb').value, 10);
                         config.BumperVolumeDb = isNaN(bv) ? -14 : bv;
                         config.ShowChannelBug = $('#ShowChannelBug').checked;
+                        config.ChannelBugContent = $('#ChannelBugContent').value || 'Logo';
+                        config.ChannelBugText = $('#ChannelBugText').value.trim();
+                        config.ChannelBugCorner = $('#ChannelBugCorner').value || 'TopRight';
                         config.AccentColor = $('#AccentColor').value || '#FFC83D';
                         config.DownArrowBanner = $('#DownArrowBanner').checked;
                         ApiClient.updatePluginConfiguration(pluginId, config).then(function (result) {

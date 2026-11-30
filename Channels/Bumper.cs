@@ -150,8 +150,8 @@ public static class Bumper
             var iw = (int)Math.Round(bw * s / 2) * 2;
             var ih = (int)Math.Round(bh * s / 2) * 2;
             var scale = cover
-                ? $"scale={iw}:{ih}:force_original_aspect_ratio=increase,crop={iw}:{ih}"
-                : $"scale={iw}:{ih}:force_original_aspect_ratio=decrease";
+                ? $"scale={iw}:{ih}:force_original_aspect_ratio=increase:flags=lanczos,crop={iw}:{ih}"
+                : $"scale={iw}:{ih}:force_original_aspect_ratio=decrease:flags=lanczos";
             g.Append(CultureInfo.InvariantCulture, $"[{nextInput++}:v]trim=end_frame=1,{scale},setsar=1,format=rgba,loop=loop={frames}:size=1,setpts=N/({fps})/TB,fade=t=in:st={Num(fadeAt)}:d=0.5:alpha=1[{label}];");
             return label;
         }
@@ -240,21 +240,26 @@ public static class Bumper
             Text(Typeset.CondBold, at, 30, Left + Typeset.Width(Typeset.CondBold, "Starts ", 30), y, accent, 1.0);
         }
 
-        // ---- channel, top right: the channel's own image from Jellyfin, else a number + name chip
+        // ---- channel, top right: what the corner-logo setting asks for (image, number box, text)
         var num = channel.Number.ToString(inv);
-        if (channelLogo is not null)
+        var (chImage, chBox, chText) = ChannelBug.Content(channel, channelLogo is not null);
+        if (chImage && channelLogo is not null)
         {
             overlays.Add((Still(channelLogo, "chlogo", 220, 64, false, 0), $"main_w-overlay_w-{Px(44)}", Px(30)));
         }
         else
         {
-            var name = Typeset.Fit(Typeset.CondBold, channel.Name, 30, 360);
-            var numW = Typeset.Width(Typeset.CondHeavy, num, 30);
-            var nameW = Typeset.Width(Typeset.CondBold, name, 30);
-            var bx = 1280 - 44 - (numW + 20 + 10 + nameW);
-            draws.Add($"drawbox=x={Px(bx)}:y={Px(34)}:w={Px(numW + 20)}:h={Px(38)}:color={accent}:t=fill");
-            Text(Typeset.CondHeavy, num, 30, bx + 10, 38, "0x0B0F19", 0);
-            Text(Typeset.CondBold, name, 30, bx + numW + 30, 38, "white", 0);
+            var label = Typeset.Fit(Typeset.CondBold, chText, 30, 360);
+            var boxW = chBox.Length > 0 ? Typeset.Width(Typeset.CondHeavy, chBox, 30) + 20 : 0;
+            var labelW = label.Length > 0 ? Typeset.Width(Typeset.CondBold, label, 30) : 0;
+            var bx = 1280 - 44 - (boxW + labelW + (boxW > 0 && labelW > 0 ? 10 : 0));
+            if (boxW > 0)
+            {
+                draws.Add($"drawbox=x={Px(bx)}:y={Px(34)}:w={Px(boxW)}:h={Px(38)}:color={accent}:t=fill");
+                Text(Typeset.CondHeavy, chBox, 30, bx + 10, 38, "0x0B0F19", 0);
+            }
+
+            Text(Typeset.CondBold, label, 30, bx + (boxW > 0 ? boxW + 10 : 0), 38, "white", 0);
         }
 
         // ---- "LATER ON 104": the next three programs
