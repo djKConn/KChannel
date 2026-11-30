@@ -22,9 +22,9 @@ public static class Bumper
     public static string SoundsDir => Path.Combine(ChannelScheduler.BaseDir(), "bumper-sounds");
 
     /// <summary>ffmpeg input + filter arguments (everything before the encoder options). Output labels: [bv] video, [ba] audio.</summary>
-    public static List<string>? Build(QuasiChannel channel, Slot slot, TimeSpan offset, int height, string workDir, out TimeSpan length, string? channelLogo = null, List<PrepJob>? collect = null)
+    public static List<string>? Build(QuasiChannel channel, Slot slot, TimeSpan offset, int height, string workDir, out TimeSpan length, string? channelLogo = null, List<PrepJob>? collect = null, TimeSpan endCut = default)
     {
-        length = slot.Bumper - offset;
+        length = slot.Bumper - offset - endCut;
         var fonts = Banner.FontDir();
         if (fonts is null || length <= TimeSpan.Zero)
         {
@@ -501,14 +501,16 @@ public static class Bumper
             g.Append("[up]");
         }
 
-        g.Append(CultureInfo.InvariantCulture, $"trim=start={offset.TotalSeconds.ToString("0.000", inv)},setpts=PTS-STARTPTS,realtime,format=yuv420p[bv];");
+        // endCut > 0: end early (absorbs a small delay carried over from the program before; see the controller).
+        var trimEnd = endCut > TimeSpan.Zero ? $":end={(total - endCut.TotalSeconds).ToString("0.000", inv)}" : string.Empty;
+        g.Append(CultureInfo.InvariantCulture, $"trim=start={offset.TotalSeconds.ToString("0.000", inv)}{trimEnd},setpts=PTS-STARTPTS,realtime,format=yuv420p[bv];");
 
         // ---- audio: stinger mixed low, starts 0.3 s in, fades with the picture
         var level = custom ? "loudnorm=I=-16:TP=-2," : string.Empty;
         var vol = Math.Clamp(cfg.BumperVolumeDb, -40, 6).ToString(inv);
         var aFadeAt = Math.Max(0.3, total - 0.8).ToString("0.00", inv);
         g.Append(CultureInfo.InvariantCulture, $"[3:a]{level}volume={vol}dB,aresample=48000,aformat=channel_layouts=stereo,adelay=300|300,afade=t=out:st={aFadeAt}:d=0.8,apad,atrim=0:{totalS},");
-        g.Append(CultureInfo.InvariantCulture, $"atrim=start={offset.TotalSeconds.ToString("0.000", inv)},asetpts=PTS-STARTPTS,arealtime[ba]");
+        g.Append(CultureInfo.InvariantCulture, $"atrim=start={offset.TotalSeconds.ToString("0.000", inv)}{trimEnd},asetpts=PTS-STARTPTS,arealtime[ba]");
 
         args.AddRange(new[] { "-filter_complex", g.ToString() });
         return args;

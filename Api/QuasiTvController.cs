@@ -280,6 +280,15 @@ public class QuasiTvController : ControllerBase
         var workDir = Path.Combine(Path.GetTempPath(), "cablepackage", Guid.NewGuid().ToString("N"));
         double streamSeconds = 0; // running output timestamp, so items join into one continuous stream
         var quickExits = 0;
+
+        // Starting ffmpeg takes a moment, so each part ends a little after its scheduled time. Instead of
+        // skipping the start of the next show to catch up with the clock, the next show starts from its first
+        // frame and the following bumper ends early by that much. Only after a part that finished normally,
+        // and only for small lags (tuning in, Restart and Skip still follow the clock exactly).
+        var carry = false;
+        string? lastKey = null;
+        var lastWasBumper = false;
+        var carryLimit = TimeSpan.FromSeconds(10);
         var useHw = Config.UseHardwareEncoding && System.IO.File.Exists(Config.VaapiDevice);
         var bumperBroken = false;
         var bugBroken = false;
@@ -308,6 +317,22 @@ public class QuasiTvController : ControllerBase
                 var offset = now - slot.StartUtc;
                 var inBumper = offset < slot.Bumper;
                 var itemOffset = inBumper ? TimeSpan.Zero : offset - slot.Bumper;
+                var slotKey = $"{slot.Item.Id:N}@{slot.StartUtc.Ticks}";
+                var bumperOffset = offset;
+                var bumperEndCut = TimeSpan.Zero;
+                if (carry && inBumper && offset > TimeSpan.Zero && offset < carryLimit && offset < slot.Bumper - TimeSpan.FromSeconds(3) && lastKey != slotKey)
+                {
+                    // Late into the bumper: play it from the top and end it early instead.
+                    bumperOffset = TimeSpan.Zero;
+                    bumperEndCut = offset;
+                }
+                else if (carry && !inBumper && itemOffset > TimeSpan.Zero && itemOffset < carryLimit && (lastKey != slotKey || lastWasBumper))
+                {
+                    // Late into a new program: start it from its first frame.
+                    _logger.LogDebug("QuasiTV: {Channel} starting {Title} from the top ({Lag:0.0} s behind the clock)", channel.Name, slot.Item.Name, itemOffset.TotalSeconds);
+                    itemOffset = TimeSpan.Zero;
+                }
+
                 var remaining = inBumper ? slot.Bumper - offset : slot.Play - itemOffset;
                 if (remaining < TimeSpan.FromMilliseconds(300))
                 {
@@ -339,7 +364,7 @@ public class QuasiTvController : ControllerBase
                             bumperLogo = null;
                         }
 
-                        var bumperArgs = Bumper.Build(channel, slot, offset, Math.Clamp(Config.MaxHeight, 360, 1080), Path.Combine(workDir, "bumper"), out _, bumperLogo);
+                        var bumperArgs = Bumper.Build(channel, slot, bumperOffset, Math.Clamp(Config.MaxHeight, 360, 1080), Path.Combine(workDir, "bumper"), out _, bumperLogo, endCut: bumperEndCut);
                         if (bumperArgs is not null)
                         {
                             bumperRun = true;
@@ -428,6 +453,9 @@ public class QuasiTvController : ControllerBase
 
                 var ran = DateTime.UtcNow - started;
                 streamSeconds += ran.TotalSeconds;
+                lastKey = slotKey;
+                lastWasBumper = bumperRun;
+                carry = false;
 
                 if (switched)
                 {
@@ -493,6 +521,7 @@ public class QuasiTvController : ControllerBase
                 else
                 {
                     quickExits = 0;
+                    carry = true; // finished normally: the next part may absorb its small lag
                 }
             }
         }
