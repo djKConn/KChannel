@@ -391,6 +391,27 @@ public class QuasiTvController : ControllerBase
                                 }
                             }
 
+                            // Get the next bumper ready while this program plays (smooth background, pre-sized art).
+                            if (Config.ShowBumpers && !bumperBroken)
+                            {
+                                try
+                                {
+                                    var upcoming = ChannelScheduler.Slots(channel, slot.EndUtc, slot.EndUtc.AddHours(3))
+                                        .FirstOrDefault(x => x.StartUtc >= slot.EndUtc.AddSeconds(-1));
+                                    if (upcoming is not null && upcoming.Bumper > TimeSpan.Zero)
+                                    {
+                                        var prepLogo = bumperLogoBroken ? null : ChannelBug.JellyfinLogo(_library, channel);
+                                        var prepHeight = Math.Clamp(Config.MaxHeight, 360, 1080);
+                                        var ffmpegPath = _mediaEncoder.EncoderPath;
+                                        _ = Task.Run(() => Bumper.Prepare(channel, upcoming, prepHeight, ffmpegPath, prepLogo));
+                                    }
+                                }
+                                catch (Exception ex)
+                                {
+                                    _logger.LogDebug(ex, "QuasiTV: couldn't prepare the next bumper");
+                                }
+                            }
+
                             _logger.LogInformation("QuasiTV: {Channel} playing {Title} from {Offset:hh\\:mm\\:ss}{Trim} ({Encoder})", channel.Name, slot.Item.Name, itemOffset, slot.Trimmed ? $", credits cut at {slot.Play:hh\\:mm\\:ss}" : string.Empty, useHw ? "vaapi" : "x264");
                             await RunFfmpeg(slot.Item.Path, AudioMap(slot.Item), itemOffset, slot.Trimmed ? remaining : null, streamSeconds, useHw, banner + bug, run.Token).ConfigureAwait(false);
                         }
