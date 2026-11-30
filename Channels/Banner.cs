@@ -107,7 +107,7 @@ public static class Banner
                 var dir = Path.Combine(ChannelScheduler.BaseDir(), "fonts");
                 Directory.CreateDirectory(dir);
                 var asm = typeof(Plugin).Assembly;
-                foreach (var name in new[] { "DejaVuSans.ttf", "DejaVuSans-Bold.ttf" })
+                foreach (var name in Typeset.Files.Values)
                 {
                     var target = Path.Combine(dir, name);
                     if (File.Exists(target))

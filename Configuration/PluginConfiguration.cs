@@ -76,7 +76,15 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>"Up Next" bumper between programs (not between episodes of the same show).</summary>
     public bool ShowBumpers { get; set; } = true;
 
-    public int BumperSeconds { get; set; } = 5;
+    public int BumperSeconds { get; set; } = 8;
+
+    // ---- on-air look (0.9.7)
+
+    /// <summary>Accent color for bumpers and on-screen graphics (#RRGGBB).</summary>
+    public string AccentColor { get; set; } = "#FFC83D";
+
+    /// <summary>Faint channel number + name in the corner while programs play, like a network's logo.</summary>
+    public bool ShowChannelBug { get; set; } = true;
 
     /// <summary>Stinger volume change in dB (negative = quieter).</summary>
     public int BumperVolumeDb { get; set; } = -14;

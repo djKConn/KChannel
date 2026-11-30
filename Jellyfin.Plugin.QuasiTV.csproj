@@ -32,6 +32,9 @@
     <EmbeddedResource Include="Configuration\configPage.html" />
     <EmbeddedResource Include="Fonts\DejaVuSans.ttf" />
     <EmbeddedResource Include="Fonts\DejaVuSans-Bold.ttf" />
+    <EmbeddedResource Include="Fonts\BarlowCondensed-SemiBold.ttf" />
+    <EmbeddedResource Include="Fonts\BarlowCondensed-Bold.ttf" />
+    <EmbeddedResource Include="Fonts\BarlowCondensed-ExtraBold.ttf" />
     <None Remove="Fonts\**" />
     <EmbeddedResource Include="Sounds\stinger.mp3" />
     <EmbeddedResource Include="Web\client.js" />

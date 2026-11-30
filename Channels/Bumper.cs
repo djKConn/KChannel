@@ -7,9 +7,10 @@ using MediaBrowser.Model.Entities;
 namespace Jellyfin.Plugin.QuasiTV.Channels;
 
 /// <summary>
-/// "Up Next" bumper, rendered live by ffmpeg in the channel stream (no pre-rendering):
-/// the coming show's backdrop (sharp center, blurred + darkened edges, slow zoom), a dark scrim on the left,
-/// blue bar + "UP NEXT", title, episode line, "time · channel" line, soft synth stinger mixed low.
+/// "Coming Up Next" bumper, rendered live by ffmpeg in the channel stream (no pre-rendering):
+/// the coming show's backdrop (sharp center, blurred + darkened edges, slow zoom), its logo art (or title),
+/// episode chip + name, synopsis, start time, a "Later on" strip with the next three programs,
+/// a channel chip, a countdown bar, and a soft stinger mixed low. Laid out on a 1280x720 grid, scaled to the stream.
 /// Channel number/name are read at render time, so renaming a channel never breaks bumpers.
 /// </summary>
 public static class Bumper
@@ -34,9 +35,11 @@ public static class Bumper
         var cfg = Plugin.Instance!.Configuration;
         var h = height;
         var w = (int)Math.Round(h * 16 / 9.0 / 2) * 2;
+        var s = h / 720.0; // layout is designed on a 1280x720 grid and scaled
         var d = slot.Bumper.TotalSeconds;
         var ds = d.ToString("0.000", inv);
         var fps = "30000/1001";
+        var frames = (int)Math.Ceiling(d * 30000 / 1001.0);
 
         // The background is composed ONCE (blur, vignette, scrim on a single frame at 1.5x size),
         // then zoompan makes the frames from it — ~3x cheaper than filtering every frame.
@@ -48,49 +51,71 @@ public static class Bumper
             return null;
         }
 
-        // ---- text
-        var item = slot.Item;
-        string title, detail;
-        if (item is Episode ep)
-        {
-            title = ep.SeriesName ?? ep.Series?.Name ?? item.Name ?? string.Empty;
-            var num = ep.IndexNumber is int e ? $"S{ep.ParentIndexNumber ?? 1} E{e}" : string.Empty;
-            detail = string.Join("  ·  ", new[] { num, ep.Name ?? string.Empty }.Where(x => x.Length > 0));
-        }
-        else
-        {
-            title = item.Name ?? string.Empty;
-            detail = string.Join("  ·  ", new[] { item.ProductionYear?.ToString(inv) ?? string.Empty, item.OfficialRating ?? string.Empty }.Where(x => x.Length > 0));
-        }
-
+        var accent = AccentHex(cfg.AccentColor);
         var tz = Banner.ResolveTimeZone(cfg.TimeZoneId);
-        var at = TimeZoneInfo.ConvertTimeFromUtc(slot.ItemStartUtc, tz).ToString("h:mm tt", CultureInfo.GetCultureInfo("en-US"));
-        var when = $"{at}   ·   {channel.Number}  {channel.Name}";
+        var us = CultureInfo.GetCultureInfo("en-US");
+        string Clock(DateTime utc, string format) => TimeZoneInfo.ConvertTimeFromUtc(utc, tz).ToString(format, us);
 
         Directory.CreateDirectory(workDir);
-        string Txt(string name, string text)
+        var fileNo = 0;
+        string Txt(string text)
         {
-            var f = Path.Combine(workDir, name);
+            var f = Path.Combine(workDir, $"b{fileNo++}.txt");
             File.WriteAllText(f, text, new UTF8Encoding(false));
             return f;
         }
 
-        if (title.Length > 48)
+        string Font(string key) => Path.Combine(fonts, Typeset.Files[key]);
+        string Px(double v) => (v * s).ToString("0.0", inv);
+        string Num(double v) => v.ToString("0.00", inv);
+        string Fade(double from, double dur = 0.5) => $"min(max((t-{Num(from)})/{Num(dur)}\\,0)\\,1)";
+        string Slide(double from) => $"20*{s.ToString("0.000", inv)}*max(0\\,1-(t-{Num(from)})/0.5)";
+
+        var draws = new List<string>();
+        void Text(string font, string text, double size, double x, double y, string color, double start, bool slide = false)
         {
-            title = title[..46] + "…";
+            if (text.Length == 0)
+            {
+                return;
+            }
+
+            var xs = slide ? $"{Px(x)}-{Slide(start)}" : Px(x);
+            draws.Add($"drawtext=fontfile={Font(font)}:textfile={Txt(text)}:expansion=none:fontcolor={color}:fontsize={Px(size)}:x={xs}:y={Px(y)}:alpha='{Fade(start)}'");
         }
 
-        var fUp = Txt("b0.txt", "UP NEXT");
-        var fTitle = Txt("b1.txt", title);
-        var fDetail = Txt("b2.txt", detail.Length > 60 ? detail[..58] + "…" : detail);
-        var fWhen = Txt("b3.txt", when);
+        // ---- what's coming
+        var item = slot.Item;
+        var ep = item as Episode;
+        var owner = ep?.Series is not null ? (BaseItem)ep.Series : item;
+        var title = ep is not null ? ep.SeriesName ?? ep.Series?.Name ?? item.Name ?? string.Empty : item.Name ?? string.Empty;
+        string chip, line;
+        if (ep is not null)
+        {
+            chip = ep.IndexNumber is int e ? $"S{ep.ParentIndexNumber ?? 1} · E{e}" : string.Empty;
+            line = ep.Name ?? string.Empty;
+        }
+        else
+        {
+            chip = item.OfficialRating ?? string.Empty;
+            line = string.Join("  ·  ", new[] { item.ProductionYear?.ToString(inv) ?? string.Empty, Runtime(item) }.Where(x => x.Length > 0));
+        }
 
-        // Title size: big, but shrink long titles so they fit in ~78% of the width.
-        var titleSize = Math.Min(h * 0.085, w * 0.78 / Math.Max(1, title.Length * 0.64));
-        var bold = Path.Combine(fonts, "DejaVuSans-Bold.ttf");
-        var regular = Path.Combine(fonts, "DejaVuSans.ttf");
+        var synopsis = Clean(item.Overview) is { Length: > 0 } ov ? ov : Clean(owner.Overview);
 
-        // ---- inputs
+        List<Slot> later;
+        try
+        {
+            later = ChannelScheduler.Slots(channel, slot.EndUtc, slot.EndUtc.AddHours(6))
+                .Where(x => x.StartUtc >= slot.EndUtc.AddSeconds(-1))
+                .Take(3)
+                .ToList();
+        }
+        catch (Exception)
+        {
+            later = new List<Slot>();
+        }
+
+        // ---- inputs: 0 art, 1 mask, 2 scrim, 3 audio, then logo / thumbnails
         var args = new List<string>();
         var image = Backdrop(item);
         if (image is not null)
@@ -105,7 +130,6 @@ public static class Bumper
 
         args.AddRange(new[] { "-i", assets.Value.Mask });
         args.AddRange(new[] { "-i", assets.Value.Scrim });
-
         var (sound, custom) = PickSound(assets.Value.Stinger);
         if (sound is not null)
         {
@@ -116,39 +140,230 @@ public static class Bumper
             args.AddRange(new[] { "-f", "lavfi", "-t", ds, "-i", "anullsrc=r=48000:cl=stereo" });
         }
 
-        // ---- video
-        string Fade(double from, double dur) => $"min(max((t-{from.ToString("0.00", inv)})/{dur.ToString("0.00", inv)}\\,0)\\,1)";
-        var fadeOutAt = Math.Max(0.5, d - 0.6).ToString("0.00", inv);
-        var frames = (int)Math.Ceiling(d * 30000 / 1001.0);
-        var v = new StringBuilder();
-        v.Append(CultureInfo.InvariantCulture, $"[0:v]trim=end_frame=1,scale={cw}:{ch}:force_original_aspect_ratio=increase,crop={cw}:{ch},setsar=1,format=yuv420p,split[za][zb];");
-        v.Append(CultureInfo.InvariantCulture, $"[za]scale={cw / 2 / 2 * 2}:{ch / 2 / 2 * 2},gblur=sigma=9,eq=brightness=-0.06:saturation=0.85,scale={cw}:{ch}[zbl];");
-        v.Append("[1:v]format=gray[zm];[zb]format=yuva420p[zs0];[zs0][zm]alphamerge[zs];");
-        v.Append("[zbl][zs]overlay=format=auto,vignette=angle=PI/4.5[zbg];");
-        v.Append(CultureInfo.InvariantCulture, $"color=c=black:s={cw}x{ch}:d=1,format=yuva420p[zk];[2:v]format=gray[zsm];[zk][zsm]alphamerge[zscr];");
-        v.Append("[zbg][zscr]overlay=format=auto:shortest=1,");
-        v.Append(CultureInfo.InvariantCulture, $"zoompan=z='1.0+0.06*on/{frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps={fps}");
-        v.Append(CultureInfo.InvariantCulture, $",drawbox=x=iw*0.07:y=ih*0.36:w=max(3\\,ih*0.0055):h=ih*0.30:color=0x00A4DC@1:t=fill:enable='gte(t\\,0.3)'");
-        v.Append(CultureInfo.InvariantCulture, $",drawtext=fontfile={bold}:textfile={fUp}:expansion=none:fontcolor=0x00A4DC:fontsize=h*0.035:x=w*0.09:y=h*0.37:alpha='{Fade(0.3, 0.4)}'");
-        v.Append(CultureInfo.InvariantCulture, $",drawtext=fontfile={bold}:textfile={fTitle}:expansion=none:fontcolor=white:fontsize={titleSize.ToString("0", inv)}:x=w*0.09-20*max(0\\,1-(t-0.5)/0.5):y=h*0.43:alpha='{Fade(0.5, 0.5)}':shadowcolor=black@0.6:shadowx=2:shadowy=2");
-        if (detail.Length > 0)
+        var nextInput = 4;
+        var g = new StringBuilder();
+
+        // A still image, scaled once, repeated so it can fade in cheaply. Returns its label.
+        string Still(string path, string label, double bw, double bh, bool cover, double fadeAt)
         {
-            v.Append(CultureInfo.InvariantCulture, $",drawtext=fontfile={regular}:textfile={fDetail}:expansion=none:fontcolor=white@0.9:fontsize=h*0.040:x=w*0.09:y=h*0.55:alpha='{Fade(0.8, 0.5)}':shadowcolor=black@0.6:shadowx=1:shadowy=1");
+            args.AddRange(new[] { "-i", path });
+            var iw = (int)Math.Round(bw * s / 2) * 2;
+            var ih = (int)Math.Round(bh * s / 2) * 2;
+            var scale = cover
+                ? $"scale={iw}:{ih}:force_original_aspect_ratio=increase,crop={iw}:{ih}"
+                : $"scale={iw}:{ih}:force_original_aspect_ratio=decrease";
+            g.Append(CultureInfo.InvariantCulture, $"[{nextInput++}:v]trim=end_frame=1,{scale},setsar=1,format=rgba,loop=loop={frames}:size=1,setpts=N/({fps})/TB,fade=t=in:st={Num(fadeAt)}:d=0.5:alpha=1[{label}];");
+            return label;
         }
 
-        v.Append(CultureInfo.InvariantCulture, $",drawtext=fontfile={regular}:textfile={fWhen}:expansion=none:fontcolor=white@0.75:fontsize=h*0.030:x=w*0.09:y=h*{(detail.Length > 0 ? "0.62" : "0.55")}:alpha='{Fade(1.0, 0.5)}':shadowcolor=black@0.5:shadowx=1:shadowy=1");
-        v.Append(CultureInfo.InvariantCulture, $",fade=t=in:st=0:d=0.5,fade=t=out:st={fadeOutAt}:d=0.6");
-        v.Append(CultureInfo.InvariantCulture, $",trim=start={offset.TotalSeconds.ToString("0.000", inv)},setpts=PTS-STARTPTS,realtime,format=yuv420p[bv];");
+        // ---- background
+        g.Append(CultureInfo.InvariantCulture, $"[0:v]trim=end_frame=1,scale={cw}:{ch}:force_original_aspect_ratio=increase,crop={cw}:{ch},setsar=1,format=yuv420p,split[za][zb];");
+        g.Append(CultureInfo.InvariantCulture, $"[za]scale={cw / 2 / 2 * 2}:{ch / 2 / 2 * 2},gblur=sigma=9,eq=brightness=-0.06:saturation=0.85,scale={cw}:{ch}[zbl];");
+        g.Append("[1:v]format=gray[zm];[zb]format=yuva420p[zs0];[zs0][zm]alphamerge[zs];");
+        g.Append("[zbl][zs]overlay=format=auto,vignette=angle=PI/4.5[zbg];");
+        g.Append(CultureInfo.InvariantCulture, $"color=c=black:s={cw}x{ch}:d=1,format=yuva420p[zk];[2:v]format=gray[zsm];[zk][zsm]alphamerge[zscr];");
+        g.Append(CultureInfo.InvariantCulture, $"[zbg][zscr]overlay=format=auto:shortest=1,zoompan=z='1.0+0.05*on/{frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps={fps},format=yuv420p[bg];");
+
+        var overlays = new List<(string Label, string X, string Y)>();
+        const double Left = 84;
+        var y = 84.0;
+
+        // ---- "COMING UP NEXT"
+        draws.Add($"drawbox=x={Px(Left)}:y={Px(y + 11)}:w={Px(36)}:h={Px(4)}:color={accent}:t=fill:enable='gte(t\\,0.2)'");
+        Text(Typeset.CondBold, "COMING UP NEXT", 24, Left + 48, y, accent, 0.2, true);
+        y += 44;
+
+        // ---- show logo art, or the title in big type
+        var logo = Image(owner, ImageType.Logo) ?? Image(item, ImageType.Logo);
+        if (logo is not null)
+        {
+            overlays.Add((Still(logo, "logo", 600, 170, false, 0.45), Px(Left), $"{Px(y)}+{Px(170)}-overlay_h"));
+            y += 170;
+        }
+        else
+        {
+            var upper = title.ToUpperInvariant();
+            var size = 96.0;
+            while (size > 64 && Typeset.Width(Typeset.CondHeavy, upper, size) > 640)
+            {
+                size -= 4;
+            }
+
+            foreach (var l in Typeset.Wrap(Typeset.CondHeavy, upper, size, 640, 2))
+            {
+                Text(Typeset.CondHeavy, l, size, Left, y, "white", 0.45, true);
+                y += size * 0.92;
+            }
+        }
+
+        y += 18;
+
+        // ---- episode / movie line
+        if (chip.Length > 0)
+        {
+            const double cs = 26;
+            var pad = Math.Max(2, (int)Math.Round(8 * s));
+            draws.Add($"drawtext=fontfile={Font(Typeset.CondSemi)}:textfile={Txt(chip)}:expansion=none:fontcolor=white:fontsize={Px(cs)}:x={Px(Left + 8)}:y={Px(y + 4)}:box=1:boxcolor=white@0.16:boxborderw={pad}:alpha='{Fade(0.7)}'");
+            var x2 = Left + 8 + Typeset.Width(Typeset.CondSemi, chip, cs) + 30;
+            Text(Typeset.SansBold, Typeset.Fit(Typeset.SansBold, line, 22, 640 - (x2 - Left)), 22, x2, y + 6, "white", 0.7);
+            y += 44;
+        }
+        else if (line.Length > 0)
+        {
+            Text(Typeset.SansBold, Typeset.Fit(Typeset.SansBold, line, 22, 640), 22, Left, y, "white", 0.7);
+            y += 36;
+        }
+
+        // ---- synopsis: two lines at most, only while it clears the lineup strip
+        const double StripTop = 557;
+        var stripTop = later.Count > 0 ? StripTop : 720 - 60;
+        if (synopsis.Length > 0)
+        {
+            y += 6;
+            foreach (var l in Typeset.Wrap(Typeset.Sans, synopsis, 18, 560, 2))
+            {
+                if (y + 27 + 48 > stripTop)
+                {
+                    break;
+                }
+
+                Text(Typeset.Sans, l, 18, Left, y, "white@0.8", 0.9);
+                y += 27;
+            }
+        }
+
+        y += 12;
+        if (y + 36 <= stripTop)
+        {
+            var at = Clock(slot.ItemStartUtc, "h:mm tt");
+            Text(Typeset.CondBold, "Starts ", 30, Left, y, "white", 1.0);
+            Text(Typeset.CondBold, at, 30, Left + Typeset.Width(Typeset.CondBold, "Starts ", 30), y, accent, 1.0);
+        }
+
+        // ---- channel chip, top right
+        var num = channel.Number.ToString(inv);
+        var name = Typeset.Fit(Typeset.CondBold, channel.Name, 30, 360);
+        var numW = Typeset.Width(Typeset.CondHeavy, num, 30);
+        var nameW = Typeset.Width(Typeset.CondBold, name, 30);
+        var bx = 1280 - 44 - (numW + 20 + 10 + nameW);
+        draws.Add($"drawbox=x={Px(bx)}:y={Px(34)}:w={Px(numW + 20)}:h={Px(38)}:color={accent}:t=fill");
+        Text(Typeset.CondHeavy, num, 30, bx + 10, 38, "0x0B0F19", 0);
+        Text(Typeset.CondBold, name, 30, bx + numW + 30, 38, "white", 0);
+
+        // ---- "LATER ON 104": the next three programs
+        if (later.Count > 0)
+        {
+            Text(Typeset.CondBold, $"LATER ON {num}", 20, Left, StripTop, "white@0.7", 1.2);
+            var cy = StripTop + 36;
+            var cardW = (1280 - (2 * Left) - 32) / 3;
+            for (var i = 0; i < later.Count; i++)
+            {
+                var next = later[i];
+                var cx = Left + (i * (cardW + 16));
+                draws.Add($"drawbox=x={Px(cx)}:y={Px(cy)}:w={Px(cardW)}:h={Px(83)}:color=white@0.08:t=fill:enable='gte(t\\,1.2)'");
+                var tx = cx + 14;
+                var thumb = Thumbnail(next.Item);
+                if (thumb is not null)
+                {
+                    overlays.Add((Still(thumb, $"th{i}", 112, 63, true, 1.2), Px(cx + 10), Px(cy + 10)));
+                    tx = cx + 136;
+                }
+
+                var avail = cx + cardW - 12 - tx;
+                var (nextTitle, nextSub) = Describe(next.Item, inv);
+                Text(Typeset.CondBold, Clock(next.ItemStartUtc, "h:mm"), 22, tx, cy + 7, accent, 1.3);
+                Text(Typeset.SansBold, Typeset.Fit(Typeset.SansBold, nextTitle, 16, avail), 16, tx, cy + 35, "white", 1.3);
+                Text(Typeset.Sans, Typeset.Fit(Typeset.Sans, nextSub, 13, avail), 13, tx, cy + 58, "white@0.65", 1.3);
+            }
+        }
+
+        // ---- compose: images, text, countdown bar, fades
+        var cur = "bg";
+        foreach (var (label, ox, oy) in overlays)
+        {
+            g.Append(CultureInfo.InvariantCulture, $"[{cur}][{label}]overlay=x={ox}:y={oy}:format=auto[o{label}];");
+            cur = "o" + label;
+        }
+
+        var barH = Math.Max(2, (int)Math.Round(5 * s));
+        g.Append(CultureInfo.InvariantCulture, $"color=c={accent}:s={w}x{barH}:r={fps}:d={ds}[tm];");
+        g.Append(CultureInfo.InvariantCulture, $"[{cur}]{string.Join(",", draws)},drawbox=x=0:y=ih-{barH}:w=iw:h={barH}:color=white@0.12:t=fill[txt];");
+        var fadeOutAt = Math.Max(0.5, d - 0.6).ToString("0.00", inv);
+        g.Append(CultureInfo.InvariantCulture, $"[txt][tm]overlay=x='-W+W*t/{ds}':y=H-{barH}:eval=frame:shortest=1");
+        g.Append(CultureInfo.InvariantCulture, $",fade=t=in:st=0:d=0.5,fade=t=out:st={fadeOutAt}:d=0.6");
+        g.Append(CultureInfo.InvariantCulture, $",trim=start={offset.TotalSeconds.ToString("0.000", inv)},setpts=PTS-STARTPTS,realtime,format=yuv420p[bv];");
 
         // ---- audio: stinger mixed low, starts 0.3 s in, fades with the picture
         var level = custom ? "loudnorm=I=-16:TP=-2," : string.Empty;
         var vol = Math.Clamp(cfg.BumperVolumeDb, -40, 6).ToString(inv);
         var aFadeAt = Math.Max(0.3, d - 0.8).ToString("0.00", inv);
-        v.Append(CultureInfo.InvariantCulture, $"[3:a]{level}volume={vol}dB,aresample=48000,aformat=channel_layouts=stereo,adelay=300|300,afade=t=out:st={aFadeAt}:d=0.8,apad,atrim=0:{ds},");
-        v.Append(CultureInfo.InvariantCulture, $"atrim=start={offset.TotalSeconds.ToString("0.000", inv)},asetpts=PTS-STARTPTS,arealtime[ba]");
+        g.Append(CultureInfo.InvariantCulture, $"[3:a]{level}volume={vol}dB,aresample=48000,aformat=channel_layouts=stereo,adelay=300|300,afade=t=out:st={aFadeAt}:d=0.8,apad,atrim=0:{ds},");
+        g.Append(CultureInfo.InvariantCulture, $"atrim=start={offset.TotalSeconds.ToString("0.000", inv)},asetpts=PTS-STARTPTS,arealtime[ba]");
 
-        args.AddRange(new[] { "-filter_complex", v.ToString() });
+        args.AddRange(new[] { "-filter_complex", g.ToString() });
         return args;
+    }
+
+    /// <summary>"#RRGGBB" from settings as ffmpeg's 0xRRGGBB (falls back to the default gold).</summary>
+    internal static string AccentHex(string? value)
+    {
+        var v = (value ?? string.Empty).Trim().TrimStart('#');
+        return v.Length == 6 && v.All(Uri.IsHexDigit) ? "0x" + v.ToUpperInvariant() : "0xFFC83D";
+    }
+
+    private static string Clean(string? text)
+        => string.Join(' ', (text ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+    private static string Runtime(BaseItem item)
+    {
+        if (item.RunTimeTicks is not long t || t <= 0)
+        {
+            return string.Empty;
+        }
+
+        var m = (int)Math.Round(TimeSpan.FromTicks(t).TotalMinutes);
+        return m >= 60 ? $"{m / 60} h {m % 60} m" : $"{m} m";
+    }
+
+    private static (string Title, string Sub) Describe(BaseItem item, CultureInfo inv)
+    {
+        if (item is Episode e)
+        {
+            var show = e.SeriesName ?? e.Series?.Name ?? e.Name ?? string.Empty;
+            var sub = e.IndexNumber is int n ? $"S{e.ParentIndexNumber ?? 1} · E{n}" : e.Name ?? string.Empty;
+            return (show, sub);
+        }
+
+        var parts = new[] { "Movie", item.ProductionYear?.ToString(inv) ?? string.Empty, item.OfficialRating ?? string.Empty };
+        return (item.Name ?? string.Empty, string.Join(" · ", parts.Where(x => x.Length > 0)));
+    }
+
+    /// <summary>Wide art for a lineup card: the show's (or movie's) thumb, else its backdrop, else its poster.</summary>
+    private static string? Thumbnail(BaseItem item)
+    {
+        var owner = item is Episode ep && ep.Series is not null ? (BaseItem)ep.Series : item;
+        return Image(owner, ImageType.Thumb) ?? Image(owner, ImageType.Backdrop) ?? Image(item, ImageType.Primary) ?? Image(owner, ImageType.Primary);
+    }
+
+    private static string? Image(BaseItem item, ImageType type)
+    {
+        try
+        {
+            if (item.HasImage(type, 0))
+            {
+                var p = item.GetImagePath(type, 0);
+                if (!string.IsNullOrEmpty(p) && File.Exists(p))
+                {
+                    return p;
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // no usable image
+        }
+
+        return null;
     }
 
     private static string? Backdrop(BaseItem item)
@@ -236,11 +451,18 @@ public static class Bumper
                     });
                 }
 
-                // Darkens the left side so the text reads on bright art.
-                var scrim = Path.Combine(dir, $"scrim-{w}x{h}.pgm");
+                // Darkens the left side (text) and the bottom (lineup strip) so both read on bright art.
+                var scrim = Path.Combine(dir, $"scrim2-{w}x{h}.pgm");
                 if (!File.Exists(scrim))
                 {
-                    WritePgm(scrim, w, h, (x, _) => Math.Clamp(0.92 - (x / (double)w) * 1.15, 0, 1));
+                    WritePgm(scrim, w, h, (x, y) =>
+                    {
+                        var u = x / (double)w;
+                        var left = u < 0.38 ? 0.96 - (u * 0.26) : u < 0.70 ? 0.86 - ((u - 0.38) / 0.32 * 0.66) : Math.Max(0, 0.20 - ((u - 0.70) / 0.30 * 0.20));
+                        var v = (y - (h * 0.62)) / (h * 0.38);
+                        var floor = v <= 0 ? 0 : Math.Min(1, v) * 0.95;
+                        return Math.Clamp(1 - ((1 - left) * (1 - floor)), 0, 1);
+                    });
                 }
 
                 return (mask, scrim, File.Exists(stinger) ? stinger : null);

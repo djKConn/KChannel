@@ -234,8 +234,11 @@
 
                             <h3>Bumpers</h3>
                             <div class="checkboxContainer"><label><input is="emby-checkbox" type="checkbox" id="ShowBumpers" /><span>"Up Next" bumper before a new show or movie</span></label></div>
-                            <div class="inputContainer"><input is="emby-input" type="number" id="BumperSeconds" min="2" max="15" label="Bumper length (seconds)" /></div>
+                            <div class="inputContainer"><input is="emby-input" type="number" id="BumperSeconds" min="2" max="15" label="Bumper length (seconds, 8 recommended)" /></div>
                             <div class="inputContainer"><input is="emby-input" type="number" id="BumperVolumeDb" min="-40" max="6" label="Stinger volume (dB, negative = quieter)" /></div>
+                            <h3>On-air look</h3>
+                            <div class="checkboxContainer"><label><input is="emby-checkbox" type="checkbox" id="ShowChannelBug" /><span>Show the channel logo in the corner while programs play</span></label></div>
+                            <div class="inputContainer"><label for="AccentColor" style="display:block;margin-bottom:.4em">Accent color for bumpers and graphics</label><input type="color" id="AccentColor" value="#FFC83D" style="width:5em;height:2.4em;padding:0;border:0;background:none;cursor:pointer" /></div>
                             <p class="cf-hint">Your own stingers: put audio files in <code>config/plugins/configurations/CablePackage/bumper-sounds/</code> — one is picked at random.</p>
 
                             <h3>Web &amp; LG</h3>
@@ -1081,6 +1084,8 @@
                         $('#ShowBumpers').checked = config.ShowBumpers;
                         $('#BumperSeconds').value = config.BumperSeconds;
                         $('#BumperVolumeDb').value = config.BumperVolumeDb;
+                        $('#ShowChannelBug').checked = config.ShowChannelBug !== false;
+                        $('#AccentColor').value = /^#[0-9a-fA-F]{6}$/.test(config.AccentColor || '') ? config.AccentColor : '#FFC83D';
                         $('#DownArrowBanner').checked = config.DownArrowBanner;
                         showUrls(config);
                         Dashboard.hideLoadingMsg();
@@ -1110,9 +1115,11 @@
                         var km = parseInt($('#CreditsKeepSecondsMovie').value, 10);
                         config.CreditsKeepSecondsMovie = isNaN(km) ? 60 : km;
                         config.ShowBumpers = $('#ShowBumpers').checked;
-                        config.BumperSeconds = parseInt($('#BumperSeconds').value, 10) || 5;
+                        config.BumperSeconds = parseInt($('#BumperSeconds').value, 10) || 8;
                         var bv = parseInt($('#BumperVolumeDb').value, 10);
                         config.BumperVolumeDb = isNaN(bv) ? -14 : bv;
+                        config.ShowChannelBug = $('#ShowChannelBug').checked;
+                        config.AccentColor = $('#AccentColor').value || '#FFC83D';
                         config.DownArrowBanner = $('#DownArrowBanner').checked;
                         ApiClient.updatePluginConfiguration(pluginId, config).then(function (result) {
                             showUrls(config);

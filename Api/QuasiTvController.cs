@@ -282,6 +282,7 @@ public class QuasiTvController : ControllerBase
         var quickExits = 0;
         var useHw = Config.UseHardwareEncoding && System.IO.File.Exists(Config.VaapiDevice);
         var bumperBroken = false;
+        var bugBroken = false;
 
         try
         {
@@ -316,6 +317,7 @@ public class QuasiTvController : ControllerBase
                 var switched = false;
                 var started = DateTime.UtcNow;
                 var banner = string.Empty;
+                var bug = string.Empty;
                 var bumperRun = false;
 
                 try
@@ -354,8 +356,20 @@ public class QuasiTvController : ControllerBase
                                 }
                             }
 
+                            if (!bugBroken)
+                            {
+                                try
+                                {
+                                    bug = ChannelBug.Filter(channel, workDir);
+                                }
+                                catch (Exception ex)
+                                {
+                                    _logger.LogWarning(ex, "QuasiTV: channel logo failed; playing without it");
+                                }
+                            }
+
                             _logger.LogInformation("QuasiTV: {Channel} playing {Title} from {Offset:hh\\:mm\\:ss}{Trim} ({Encoder})", channel.Name, slot.Item.Name, itemOffset, slot.Trimmed ? $", credits cut at {slot.Play:hh\\:mm\\:ss}" : string.Empty, useHw ? "vaapi" : "x264");
-                            await RunFfmpeg(slot.Item.Path, AudioMap(slot.Item), itemOffset, slot.Trimmed ? remaining : null, streamSeconds, useHw, banner, run.Token).ConfigureAwait(false);
+                            await RunFfmpeg(slot.Item.Path, AudioMap(slot.Item), itemOffset, slot.Trimmed ? remaining : null, streamSeconds, useHw, banner + bug, run.Token).ConfigureAwait(false);
                         }
                     }
                 }
@@ -392,6 +406,13 @@ public class QuasiTvController : ControllerBase
                     {
                         _logger.LogWarning("QuasiTV: stream with info banner failed on {Title}; retrying without the banner", slot.Item.Name);
                         continue; // showBanner is already false
+                    }
+
+                    if (bug.Length > 0)
+                    {
+                        _logger.LogWarning("QuasiTV: stream with channel logo failed on {Title}; retrying without the logo", slot.Item.Name);
+                        bugBroken = true;
+                        continue;
                     }
 
                     if (useHw)
