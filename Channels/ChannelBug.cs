@@ -36,9 +36,9 @@ public static class ChannelBug
             Directory.CreateDirectory(workDir);
             var local = Path.Combine(workDir, "bug-logo" + Path.GetExtension(logo).ToLowerInvariant());
             File.Copy(logo, local, true);
-            var boxW = Math.Max(32, (int)Math.Round(frameHeight * 200 / 720.0 / 2) * 2);
-            var boxH = Math.Max(16, (int)Math.Round(frameHeight * 56 / 720.0 / 2) * 2);
-            return $"[cfbase];movie={local},scale={boxW}:{boxH}:force_original_aspect_ratio=decrease,format=rgba,colorchannelmixer=aa=0.75[cflogo];"
+            var imgW = Math.Max(32, (int)Math.Round(frameHeight * 200 / 720.0 / 2) * 2);
+            var imgH = Math.Max(16, (int)Math.Round(frameHeight * 56 / 720.0 / 2) * 2);
+            return $"[cfbase];movie={local},scale={imgW}:{imgH}:force_original_aspect_ratio=decrease,format=rgba,colorchannelmixer=aa=0.75[cflogo];"
                 + "[cfbase][cflogo]overlay=x=main_w-overlay_w-main_h*36/720:y=main_h*28/720";
         }
 
