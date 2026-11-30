@@ -508,6 +508,18 @@ public static class Bumper
         return v.Length == 6 && v.All(Uri.IsHexDigit) ? "0x" + v.ToUpperInvariant() : "0xFFC83D";
     }
 
+    /// <summary>The channel's accent color (its own, else the global one) as ffmpeg 0xRRGGBB.</summary>
+    internal static string ChannelAccent(QuasiChannel channel)
+    {
+        var cfg = Plugin.Instance!.Configuration;
+        var look = ChannelRules.Override(cfg, channel.Def.Key);
+        return AccentHex(string.IsNullOrWhiteSpace(look?.AccentColor) ? cfg.AccentColor : look!.AccentColor);
+    }
+
+    internal static string RuntimeText(BaseItem item) => Runtime(item);
+
+    internal static (string Title, string Sub) DescribeItem(BaseItem item) => Describe(item, CultureInfo.InvariantCulture);
+
     private static string Clean(string? text)
         => string.Join(' ', (text ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 

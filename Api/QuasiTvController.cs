@@ -363,7 +363,11 @@ public class QuasiTvController : ControllerBase
                                 showBanner = false;
                                 try
                                 {
-                                    banner = Banner.Filter(channel, slot, now, workDir);
+                                    var bMaxH = Math.Clamp(Config.MaxHeight, 360, 1080);
+                                    var bH = slot.Item.Height > 0 ? Math.Min(bMaxH, slot.Item.Height) : bMaxH;
+                                    var aspect = slot.Item.Width > 0 && slot.Item.Height > 0 ? slot.Item.Width / (double)slot.Item.Height : 16 / 9.0;
+                                    var bannerLogo = bugImageBroken ? null : ChannelBug.JellyfinLogo(_library, channel);
+                                    banner = Banner.Filter(channel, slot, now, workDir, bannerLogo, bH, Math.Clamp(720 * aspect, 900, 1800));
                                 }
                                 catch (Exception ex)
                                 {
