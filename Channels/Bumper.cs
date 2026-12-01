@@ -22,7 +22,7 @@ public static class Bumper
     public static string SoundsDir => Path.Combine(ChannelScheduler.BaseDir(), "bumper-sounds");
 
     /// <summary>ffmpeg input + filter arguments (everything before the encoder options). Output labels: [bv] video, [ba] audio.</summary>
-    public static List<string>? Build(QuasiChannel channel, Slot slot, TimeSpan offset, int height, string workDir, out TimeSpan length, string? channelLogo = null, List<PrepJob>? collect = null, TimeSpan endCut = default)
+    public static List<string>? Build(QuasiChannel channel, Slot slot, TimeSpan offset, int height, string workDir, out TimeSpan length, string? channelLogo = null, TimeSpan endCut = default, bool prepare = false)
     {
         length = slot.Bumper - offset - endCut;
         var fonts = Banner.FontDir();
@@ -70,8 +70,11 @@ public static class Bumper
 
         Directory.CreateDirectory(workDir);
         var fileNo = 0;
+        // Everything that decides how the bumper looks, for naming its pre-rendered file.
+        var keyParts = new List<string> { "v3", $"{w}x{h}", totalS };
         string Txt(string text)
         {
+            keyParts.Add("t:" + text);
             var f = Path.Combine(workDir, $"b{fileNo++}.txt");
             File.WriteAllText(f, text, new UTF8Encoding(false));
             return f;
@@ -140,14 +143,8 @@ public static class Bumper
         // ---- inputs: 0 art, 1 mask, 2 scrim, 3 audio, then logo / thumbnails
         var args = new List<string>();
         var image = Backdrop(item);
-        var bgReady = Path.Combine(PrepDir, $"bg_{Key($"{image ?? "gradient"}|{Stamp(image)}|{w}x{h}|{frames}|v2")}.mkv");
-        collect?.Add(new PrepJob(true, image, bgReady, w, h, false, frames));
-        var haveBg = File.Exists(bgReady);
-        if (haveBg)
-        {
-            args.AddRange(new[] { "-i", bgReady });
-        }
-        else if (image is not null)
+        keyParts.Add($"bg:{image}|{Stamp(image)}");
+        if (image is not null)
         {
             args.AddRange(new[] { "-i", image });
         }
@@ -170,7 +167,8 @@ public static class Bumper
         }
 
         var nextInput = 4;
-        var g = new StringBuilder();
+        var g = new StringBuilder();   // everything but the background
+        var gbg = new StringBuilder(); // the background (differs between pre-rendering and live)
 
         // A still image, scaled once, repeated so it can fade in cheaply. Returns its label.
         string Still(string path, string label, double bw, double bh, bool cover, double fadeAt)
@@ -178,10 +176,8 @@ public static class Bumper
             var iw = (int)Math.Round(bw * s / 2) * 2;
             var ih = (int)Math.Round(bh * s / 2) * 2;
 
-            // Use the copy Prepare already shrank to this size when there is one (full-size art is slow to decode).
-            var ready = Path.Combine(PrepDir, $"img_{Key($"{path}|{Stamp(path)}")}_{iw}x{ih}{(cover ? "c" : "f")}.png");
-            collect?.Add(new PrepJob(false, path, ready, iw, ih, cover, 0));
-            args.AddRange(new[] { "-i", File.Exists(ready) ? ready : path });
+            keyParts.Add($"img:{path}|{Stamp(path)}|{iw}x{ih}|{cover}");
+            args.AddRange(new[] { "-i", path });
             var scale = cover
                 ? $"scale={iw}:{ih}:force_original_aspect_ratio=increase:flags=lanczos,crop={iw}:{ih}"
                 : $"scale={iw}:{ih}:force_original_aspect_ratio=decrease:flags=lanczos";
@@ -189,16 +185,16 @@ public static class Bumper
             return label;
         }
 
-        // ---- background
-        if (haveBg)
+        // ---- background: pre-rendering gets the smooth sub-pixel push-in; drawn live, it holds still (cheap)
+        gbg.Append(BackgroundChain(w, h, "0:v", "1:v", "2:v"));
+        gbg.Append(CultureInfo.InvariantCulture, $",loop=loop={frames - 1}:size=1,settb=AVTB,setpts=N/({fps})/TB,fps={fps}");
+        if (prepare)
         {
-            g.Append(CultureInfo.InvariantCulture, $"[0:v]setpts=PTS-STARTPTS,format=yuv420p,setsar=1,trim=end_frame={frames}[bg];");
+            var k = $"0.025*in/{frames.ToString(inv)}";
+            gbg.Append(CultureInfo.InvariantCulture, $",perspective=x0='W*{k}':y0='H*{k}':x1='W-W*{k}':y1='H*{k}':x2='W*{k}':y2='H-H*{k}':x3='W-W*{k}':y3='H-H*{k}':interpolation=cubic:eval=frame");
         }
-        else
-        {
-            g.Append(BackgroundChain(w, h, "0:v", "1:v", "2:v"));
-            g.Append(CultureInfo.InvariantCulture, $",loop=loop={frames - 1}:size=1,settb=AVTB,setpts=N/({fps})/TB,fps={fps},format=yuv420p[bg];");
-        }
+
+        gbg.Append(",format=yuv420p[bg];");
 
         var feature = ep is null; // movies (and anything that is not an episode) get the Feature Presentation card
         if (!feature)
@@ -501,26 +497,73 @@ public static class Bumper
             g.Append("[up]");
         }
 
+        // The finished bumper's file: named from everything that decides its look (not where it starts or ends).
+        keyParts.Add(g.ToString().Replace(workDir, string.Empty, StringComparison.Ordinal));
+        var full = Path.Combine(PrepDir, $"bumper_{Key(string.Join("\u0001", keyParts))}.mkv");
+
         // endCut > 0: end early (absorbs a small delay carried over from the program before; see the controller).
         var trimEnd = endCut > TimeSpan.Zero ? $":end={(total - endCut.TotalSeconds).ToString("0.000", inv)}" : string.Empty;
-        g.Append(CultureInfo.InvariantCulture, $"trim=start={offset.TotalSeconds.ToString("0.000", inv)}{trimEnd},setpts=PTS-STARTPTS,realtime,format=yuv420p[bv];");
+        var startS = offset.TotalSeconds.ToString("0.000", inv);
 
         // ---- audio: stinger mixed low, starts 0.3 s in, fades with the picture
-        var level = custom ? "loudnorm=I=-16:TP=-2," : string.Empty;
-        var vol = Math.Clamp(cfg.BumperVolumeDb, -40, 6).ToString(inv);
-        var aFadeAt = Math.Max(0.3, total - 0.8).ToString("0.00", inv);
-        g.Append(CultureInfo.InvariantCulture, $"[3:a]{level}volume={vol}dB,aresample=48000,aformat=channel_layouts=stereo,adelay=300|300,afade=t=out:st={aFadeAt}:d=0.8,apad,atrim=0:{totalS},");
-        g.Append(CultureInfo.InvariantCulture, $"atrim=start={offset.TotalSeconds.ToString("0.000", inv)}{trimEnd},asetpts=PTS-STARTPTS,arealtime[ba]");
+        string Audio(int input)
+        {
+            var level = custom ? "loudnorm=I=-16:TP=-2," : string.Empty;
+            var vol = Math.Clamp(cfg.BumperVolumeDb, -40, 6).ToString(inv);
+            var aFadeAt = Math.Max(0.3, total - 0.8).ToString("0.00", inv);
+            return $"[{input}:a]{level}volume={vol}dB,aresample=48000,aformat=channel_layouts=stereo,adelay=300|300,afade=t=out:st={aFadeAt}:d=0.8,apad,atrim=0:{totalS},"
+                + $"atrim=start={startS}{trimEnd},asetpts=PTS-STARTPTS,arealtime[ba]";
+        }
 
-        args.AddRange(new[] { "-filter_complex", g.ToString() });
+        if (prepare)
+        {
+            // Render the whole picture to a file (video only; the stinger is mixed when it airs).
+            if (File.Exists(full))
+            {
+                return null; // already done
+            }
+
+            g.Append("format=yuv420p[bv]");
+            args.AddRange(new[] { "-filter_complex", gbg.ToString() + g, "-map", "[bv]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p", "-an", full + ".tmp.mkv" });
+            return args;
+        }
+
+        if (File.Exists(full))
+        {
+            // Pre-rendered while the program before it played: just play it (almost no work, so no stall).
+            try
+            {
+                File.SetLastWriteTimeUtc(full, DateTime.UtcNow);
+            }
+            catch (Exception)
+            {
+                // only affects cleanup
+            }
+
+            var ready = new List<string> { "-i", full };
+            if (sound is not null)
+            {
+                ready.AddRange(new[] { "-i", sound });
+            }
+            else
+            {
+                ready.AddRange(new[] { "-f", "lavfi", "-t", totalS, "-i", "anullsrc=r=48000:cl=stereo" });
+            }
+
+            var graph = $"[0:v]trim=start={startS}{trimEnd},setpts=PTS-STARTPTS,realtime,format=yuv420p[bv];" + Audio(1);
+            ready.AddRange(new[] { "-filter_complex", graph });
+            return ready;
+        }
+
+        // Not prepared (e.g. tuned in just before it): draw it live.
+        g.Append(CultureInfo.InvariantCulture, $"trim=start={startS}{trimEnd},setpts=PTS-STARTPTS,realtime,format=yuv420p[bv];");
+        g.Append(Audio(3));
+        args.AddRange(new[] { "-filter_complex", gbg.ToString() + g });
         return args;
     }
 
     /// <summary>Where prepared bumper files live (shared by every stream; old files are cleared by Prepare).</summary>
     public static string PrepDir => Path.Combine(Path.GetTempPath(), "cablepackage-prep");
-
-    /// <summary>Pieces of a bumper that Prepare renders ahead of time.</summary>
-    public sealed record PrepJob(bool Background, string? Source, string Output, int W, int H, bool Cover, int Frames);
 
     private static readonly HashSet<string> Preparing = new();
 
@@ -541,96 +584,59 @@ public static class Bumper
     }
 
     /// <summary>
-    /// Render the heavy parts of <paramref name="slot"/>'s bumper ahead of time (call during the program before it):
-    /// the background with a smooth sub-pixel zoom, and the art shrunk to the sizes the bumper draws it at.
-    /// Runs at low priority; anything not ready when the bumper airs is done the old way.
+    /// Render <paramref name="slot"/>'s whole bumper (channel ID + card, smooth zoom) to a video file ahead of time;
+    /// call during the program before it. Runs at low priority; if it isn't ready when the bumper airs, it's drawn live.
     /// </summary>
     public static void Prepare(QuasiChannel channel, Slot slot, int height, string ffmpeg, string? channelLogo)
     {
-        var jobs = new List<PrepJob>();
         var dry = Path.Combine(PrepDir, "dry-" + Guid.NewGuid().ToString("N"));
+        string? final = null;
         try
         {
             Directory.CreateDirectory(PrepDir);
             Cleanup();
-            if (Build(channel, slot, TimeSpan.Zero, height, dry, out _, channelLogo, jobs) is null)
+            var args = Build(channel, slot, TimeSpan.Zero, height, dry, out _, channelLogo, default, prepare: true);
+            if (args is null)
             {
-                return;
+                return; // already rendered, or nothing to render
             }
 
-            var inv = CultureInfo.InvariantCulture;
-            foreach (var job in jobs.Where(j => !File.Exists(j.Output)))
+            var tmp = args[^1];
+            final = tmp[..^".tmp.mkv".Length];
+            lock (Preparing)
             {
-                lock (Preparing)
+                if (!Preparing.Add(final))
                 {
-                    if (!Preparing.Add(job.Output))
-                    {
-                        continue; // another stream is already making it
-                    }
+                    final = null;
+                    return; // another stream is already rendering it
                 }
+            }
 
-                try
-                {
-                    var tmp = job.Output + ".tmp" + (job.Background ? ".mkv" : ".png");
-                    var args = new List<string> { "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-threads", "2" };
-                    if (!job.Background)
-                    {
-                        var scale = job.Cover
-                            ? $"scale={job.W}:{job.H}:force_original_aspect_ratio=increase:flags=lanczos,crop={job.W}:{job.H}"
-                            : $"scale={job.W}:{job.H}:force_original_aspect_ratio=decrease:flags=lanczos";
-                        args.AddRange(new[] { "-i", job.Source!, "-vf", scale + ",format=rgba", "-frames:v", "1", tmp });
-                    }
-                    else
-                    {
-                        var assets = Assets(job.W, job.H);
-                        if (assets is null)
-                        {
-                            continue;
-                        }
-
-                        if (job.Source is not null)
-                        {
-                            args.AddRange(new[] { "-i", job.Source });
-                        }
-                        else
-                        {
-                            args.AddRange(new[] { "-f", "lavfi", "-i", $"gradients=s={job.W}x{job.H}:c0=0x000B25:c1=0x000B25:c2=0x7A4A9E:c3=0x0088C0:x0=0:y0={job.H}:x1={job.W}:y1=0:nb_colors=4:speed=0.00001:rate=1:duration=1" });
-                        }
-
-                        args.AddRange(new[] { "-i", assets.Value.Mask, "-i", assets.Value.Scrim });
-
-                        // Slow push-in (5%) with sub-pixel precision: corners move inward a fraction of a pixel per frame.
-                        var k = $"0.025*in/{job.Frames.ToString(inv)}";
-                        var zoom = $"perspective=x0='W*{k}':y0='H*{k}':x1='W-W*{k}':y1='H*{k}':x2='W*{k}':y2='H-H*{k}':x3='W-W*{k}':y3='H-H*{k}':interpolation=cubic:eval=frame";
-                        var graph = BackgroundChain(job.W, job.H, "0:v", "1:v", "2:v")
-                            + $",loop=loop={job.Frames - 1}:size=1,settb=AVTB,setpts=N/(30000/1001)/TB,fps=30000/1001,{zoom},format=yuv420p[out]";
-                        args.AddRange(new[] { "-filter_complex", graph, "-map", "[out]", "-frames:v", job.Frames.ToString(inv), "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-an", tmp });
-                    }
-
-                    if (RunTool(ffmpeg, args, TimeSpan.FromMinutes(5)) && File.Exists(tmp))
-                    {
-                        File.Move(tmp, job.Output, true);
-                    }
-                    else
-                    {
-                        TryDelete(tmp);
-                    }
-                }
-                finally
-                {
-                    lock (Preparing)
-                    {
-                        Preparing.Remove(job.Output);
-                    }
-                }
+            var full = new List<string> { "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-threads", "2" };
+            full.AddRange(args);
+            if (RunTool(ffmpeg, full, TimeSpan.FromMinutes(10)) && File.Exists(tmp))
+            {
+                File.Move(tmp, final, true);
+            }
+            else
+            {
+                TryDelete(tmp);
             }
         }
         catch (Exception)
         {
-            // best effort: the bumper falls back to rendering everything live
+            // best effort: the bumper is drawn live instead
         }
         finally
         {
+            if (final is not null)
+            {
+                lock (Preparing)
+                {
+                    Preparing.Remove(final);
+                }
+            }
+
             try
             {
                 Directory.Delete(dry, true);
