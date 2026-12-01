@@ -465,6 +465,42 @@ public class QuasiTvAdminController : ControllerBase
         return Changed(key);
     }
 
+    /// <summary>Troubleshooting: capture what the next bumper streams.</summary>
+    [HttpPost("capture/arm")]
+    public IActionResult CaptureArm()
+    {
+        Troubleshoot.Arm();
+        return Ok(new { ok = true });
+    }
+
+    [HttpGet("capture/status")]
+    public IActionResult CaptureStatus()
+    {
+        var files = Troubleshoot.Files
+            .Select(f => new FileInfo(Path.Combine(Troubleshoot.Dir, f)))
+            .Where(f => f.Exists)
+            .Select(f => new { name = f.Name, size = f.Length, modifiedUtc = f.LastWriteTimeUtc });
+        return Ok(new { armed = Troubleshoot.Armed, capturedUtc = Troubleshoot.CapturedUtc, files });
+    }
+
+    [HttpGet("capture/file/{name}")]
+    public IActionResult CaptureFile([FromRoute] string name)
+    {
+        if (!Troubleshoot.Files.Contains(name))
+        {
+            return NotFound();
+        }
+
+        var path = Path.Combine(Troubleshoot.Dir, name);
+        if (!System.IO.File.Exists(path))
+        {
+            return NotFound();
+        }
+
+        var type = name.EndsWith(".txt", StringComparison.Ordinal) ? "text/plain" : "application/octet-stream";
+        return PhysicalFile(path, type, name);
+    }
+
     /// <summary>Add or update a time block on a channel.</summary>
     [HttpPost("channels/{key}/blocks")]
     public IActionResult SaveBlock([FromRoute] string key, [FromBody] BlockRequest req)

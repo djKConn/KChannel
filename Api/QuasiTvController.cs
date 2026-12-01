@@ -627,7 +627,33 @@ public class QuasiTvController : ControllerBase
         args.AddRange(graph);
         args.AddRange(new[] { "-map", "[bv]", "-map", "[ba]" });
         args.AddRange(EncoderArgs(useHw, tsOffsetSeconds));
-        await Pump(args, ct).ConfigureAwait(false);
+
+        // Troubleshooting: save what this bumper streams (see Troubleshoot).
+        string? tee = null;
+        if (Troubleshoot.Take())
+        {
+            try
+            {
+                tee = Path.Combine(Troubleshoot.Dir, "bumper-stream.ts");
+                var pre = bumperArgs.Count > 1 && bumperArgs[1].Contains("bumper_", StringComparison.Ordinal) ? bumperArgs[1] : null;
+                if (pre is not null && System.IO.File.Exists(pre))
+                {
+                    System.IO.File.Copy(pre, Path.Combine(Troubleshoot.Dir, "bumper-prerendered.mkv"), true);
+                }
+
+                await System.IO.File.WriteAllTextAsync(
+                    Path.Combine(Troubleshoot.Dir, "bumper-command.txt"),
+                    $"{(pre is null ? "drawn live" : "pre-rendered")}\n\n" + string.Join("\n", args.Select(a => a.Contains(' ', StringComparison.Ordinal) ? "\"" + a + "\"" : a)),
+                    ct).ConfigureAwait(false);
+                _logger.LogInformation("QuasiTV: capturing this bumper for troubleshooting");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "QuasiTV: bumper capture failed");
+            }
+        }
+
+        await Pump(args, ct, tee).ConfigureAwait(false);
     }
 
     private static List<string> HwInit(bool useHw)
@@ -669,7 +695,7 @@ public class QuasiTvController : ControllerBase
         return args;
     }
 
-    private async Task Pump(List<string> args, CancellationToken ct)
+    private async Task Pump(List<string> args, CancellationToken ct, string? tee = null)
     {
         var psi = new ProcessStartInfo(_mediaEncoder.EncoderPath)
         {
@@ -697,7 +723,23 @@ public class QuasiTvController : ControllerBase
 
         try
         {
-            await proc.StandardOutput.BaseStream.CopyToAsync(Response.Body, 81920, ct).ConfigureAwait(false);
+            if (tee is null)
+            {
+                await proc.StandardOutput.BaseStream.CopyToAsync(Response.Body, 81920, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                // Same bytes to the TV and to the troubleshooting file.
+                await using var copy = new FileStream(tee, FileMode.Create, FileAccess.Write, FileShare.Read);
+                var buf = new byte[81920];
+                int n;
+                while ((n = await proc.StandardOutput.BaseStream.ReadAsync(buf, ct).ConfigureAwait(false)) > 0)
+                {
+                    await Response.Body.WriteAsync(buf.AsMemory(0, n), ct).ConfigureAwait(false);
+                    await copy.WriteAsync(buf.AsMemory(0, n), ct).ConfigureAwait(false);
+                }
+            }
+
             await proc.WaitForExitAsync(ct).ConfigureAwait(false);
         }
         finally
