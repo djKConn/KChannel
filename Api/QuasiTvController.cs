@@ -369,7 +369,8 @@ public class QuasiTvController : ControllerBase
                         {
                             bumperRun = true;
                             bumperUsedLogo = bumperLogo is not null;
-                            _logger.LogInformation("QuasiTV: {Channel} bumper -> {Title}", channel.Name, slot.Item.Name);
+                            var preRendered = bumperArgs.Count > 1 && bumperArgs[1].Contains("bumper_", StringComparison.Ordinal);
+                            _logger.LogInformation("QuasiTV: {Channel} bumper -> {Title} ({How})", channel.Name, slot.Item.Name, preRendered ? "pre-rendered" : "drawn live: not ready yet");
                             await RunBumper(bumperArgs, streamSeconds, useHw, run.Token).ConfigureAwait(false);
                         }
                     }
@@ -428,7 +429,8 @@ public class QuasiTvController : ControllerBase
                                         var prepLogo = bumperLogoBroken ? null : ChannelBug.JellyfinLogo(_library, channel);
                                         var prepHeight = Math.Clamp(Config.MaxHeight, 360, 1080);
                                         var ffmpegPath = _mediaEncoder.EncoderPath;
-                                        _ = Task.Run(() => Bumper.Prepare(channel, upcoming, prepHeight, ffmpegPath, prepLogo));
+                                        var prepLog = _logger;
+                                        _ = Task.Run(() => Bumper.Prepare(channel, upcoming, prepHeight, ffmpegPath, prepLogo, prepLog));
                                     }
                                 }
                                 catch (Exception ex)

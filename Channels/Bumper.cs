@@ -3,6 +3,7 @@ using System.Text;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Model.Entities;
+using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.QuasiTV.Channels;
 
@@ -587,7 +588,7 @@ public static class Bumper
     /// Render <paramref name="slot"/>'s whole bumper (channel ID + card, smooth zoom) to a video file ahead of time;
     /// call during the program before it. Runs at low priority; if it isn't ready when the bumper airs, it's drawn live.
     /// </summary>
-    public static void Prepare(QuasiChannel channel, Slot slot, int height, string ffmpeg, string? channelLogo)
+    public static void Prepare(QuasiChannel channel, Slot slot, int height, string ffmpeg, string? channelLogo, ILogger? log = null)
     {
         var dry = Path.Combine(PrepDir, "dry-" + Guid.NewGuid().ToString("N"));
         string? final = null;
@@ -614,18 +615,23 @@ public static class Bumper
 
             var full = new List<string> { "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-threads", "2" };
             full.AddRange(args);
-            if (RunTool(ffmpeg, full, TimeSpan.FromMinutes(10)) && File.Exists(tmp))
+            var started = DateTime.UtcNow;
+            log?.LogInformation("QuasiTV: {Channel} pre-rendering the bumper for {Title} (airs {At:HH:mm} UTC)", channel.Name, slot.Item.Name, slot.StartUtc);
+            var (ok, err) = RunTool(ffmpeg, full, TimeSpan.FromMinutes(10));
+            if (ok && File.Exists(tmp))
             {
                 File.Move(tmp, final, true);
+                log?.LogInformation("QuasiTV: {Channel} bumper for {Title} ready ({Seconds:0} s to render)", channel.Name, slot.Item.Name, (DateTime.UtcNow - started).TotalSeconds);
             }
             else
             {
                 TryDelete(tmp);
+                log?.LogWarning("QuasiTV: {Channel} couldn't pre-render the bumper for {Title}; it will be drawn live. ffmpeg: {Error}", channel.Name, slot.Item.Name, string.IsNullOrWhiteSpace(err) ? "(timed out or no output)" : err);
             }
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // best effort: the bumper is drawn live instead
+            log?.LogWarning(ex, "QuasiTV: {Channel} bumper pre-render failed; it will be drawn live", channel.Name);
         }
         finally
         {
@@ -648,7 +654,7 @@ public static class Bumper
         }
     }
 
-    private static bool RunTool(string ffmpeg, IEnumerable<string> args, TimeSpan timeout)
+    private static (bool Ok, string Error) RunTool(string ffmpeg, IEnumerable<string> args, TimeSpan timeout)
     {
         var psi = new System.Diagnostics.ProcessStartInfo(ffmpeg)
         {
@@ -664,7 +670,7 @@ public static class Bumper
         using var p = System.Diagnostics.Process.Start(psi);
         if (p is null)
         {
-            return false;
+            return (false, "ffmpeg didn't start");
         }
 
         try
@@ -676,7 +682,7 @@ public static class Bumper
             // not allowed here: run at normal priority
         }
 
-        _ = p.StandardError.ReadToEndAsync();
+        var stderr = p.StandardError.ReadToEndAsync();
         _ = p.StandardOutput.ReadToEndAsync();
         if (!p.WaitForExit((int)timeout.TotalMilliseconds))
         {
@@ -689,10 +695,11 @@ public static class Bumper
                 // already gone
             }
 
-            return false;
+            return (false, "timed out");
         }
 
-        return p.ExitCode == 0;
+        var text = stderr.Wait(2000) ? stderr.Result.Trim() : string.Empty;
+        return (p.ExitCode == 0, text.Length > 600 ? text[^600..] : text);
     }
 
     /// <summary>Remove prepared files nobody has used for a few hours.</summary>
