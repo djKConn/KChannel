@@ -292,6 +292,8 @@ public class QuasiTvController : ControllerBase
         var useHw = Config.UseHardwareEncoding && System.IO.File.Exists(Config.VaapiDevice);
         var bumperBroken = false;
         var bugBroken = false;
+        var gpuDecodeBroken = false;
+        var gpuDecodeUsed = false;
         var bugImageBroken = false;
         var bugUsedImage = false;
         var bumperLogoBroken = false;
@@ -349,6 +351,7 @@ public class QuasiTvController : ControllerBase
                 var bug = string.Empty;
                 var bumperRun = false;
                 var bumperUsedLogo = false;
+                gpuDecodeUsed = false;
 
                 try
                 {
@@ -418,7 +421,9 @@ public class QuasiTvController : ControllerBase
                             }
 
                             _logger.LogInformation("QuasiTV: {Channel} playing {Title} from {Offset:hh\\:mm\\:ss}{Trim} ({Encoder})", channel.Name, slot.Item.Name, itemOffset, slot.Trimmed ? $", credits cut at {slot.Play:hh\\:mm\\:ss}" : string.Empty, useHw ? "vaapi" : "x264");
-                            await RunFfmpeg(slot.Item.Path, AudioMap(slot.Item), itemOffset, slot.Trimmed ? remaining : null, streamSeconds, useHw, banner + bug, run.Token).ConfigureAwait(false);
+                            // Sources bigger than 1080p (4K): decode and shrink on the GPU, too heavy for the CPU in real time.
+                            gpuDecodeUsed = useHw && !gpuDecodeBroken && (slot.Item.Width > 1920 || slot.Item.Height > 1080);
+                            await RunFfmpeg(slot.Item.Path, AudioMap(slot.Item), itemOffset, slot.Trimmed ? remaining : null, streamSeconds, useHw, banner + bug, run.Token, gpuDecodeUsed).ConfigureAwait(false);
                         }
                     }
                 }
@@ -447,6 +452,13 @@ public class QuasiTvController : ControllerBase
                 var expectedMin = TimeSpan.FromSeconds(Math.Min(3, remaining.TotalSeconds * 0.5));
                 if (ran < expectedMin)
                 {
+                    if (gpuDecodeUsed && !gpuDecodeBroken)
+                    {
+                        _logger.LogWarning("QuasiTV: GPU decoding failed on {Title}; decoding on the CPU for this stream", slot.Item.Name);
+                        gpuDecodeBroken = true;
+                        continue;
+                    }
+
                     if (bumperRun && noArtSlot != slotKey)
                     {
                         // Usually an image ffmpeg can't read: retry this bumper once with no artwork before giving up on bumpers.
@@ -544,7 +556,7 @@ public class QuasiTvController : ControllerBase
 
     /// <summary>Play one library item from <paramref name="offset"/>. If <paramref name="playFor"/> is set (credits cut short),
     /// stop there with a 1.5 s fade to black + audio fade.</summary>
-    private async Task RunFfmpeg(string path, string audioMap, TimeSpan offset, TimeSpan? playFor, double tsOffsetSeconds, bool useHw, string banner, CancellationToken ct)
+    private async Task RunFfmpeg(string path, string audioMap, TimeSpan offset, TimeSpan? playFor, double tsOffsetSeconds, bool useHw, string banner, CancellationToken ct, bool gpuDecode = false)
     {
         var inv = CultureInfo.InvariantCulture;
         var maxH = Math.Clamp(Config.MaxHeight, 360, 1080);
@@ -552,9 +564,11 @@ public class QuasiTvController : ControllerBase
         // Deinterlace DVDs, square the pixels, then fit every show into ONE fixed 16:9 frame (black bars as needed),
         // the same size as the bumpers: TVs (Fire TV especially) crop or zoom when a live stream changes size.
         var canvasW = (int)Math.Round(maxH * 16 / 9.0 / 2) * 2;
-        var vf = $"yadif=deint=interlaced,scale=trunc(iw*sar/2)*2:ih,setsar=1,"
-            + $"scale={canvasW}:{maxH}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad={canvasW}:{maxH}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,"
-            + "fps=30000/1001" + banner;
+        var pad = $"pad={canvasW}:{maxH}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=30000/1001";
+        var vf = gpuDecode
+            // 4K and other big sources: the GPU decodes and shrinks them; the CPU only sees the small frames.
+            ? $"scale_vaapi=w={canvasW}:h={maxH}:force_original_aspect_ratio=decrease:force_divisible_by=2:format=nv12,hwdownload,format=nv12,format=yuv420p,{pad}" + banner
+            : $"yadif=deint=interlaced,scale=trunc(iw*sar/2)*2:ih,setsar=1,scale={canvasW}:{maxH}:force_original_aspect_ratio=decrease:force_divisible_by=2,{pad}" + banner;
         var af = string.Empty;
 
         // Starting a program from the top (after a bumper / previous show): short fade in.
@@ -573,6 +587,11 @@ public class QuasiTvController : ControllerBase
         }
 
         var args = HwInit(useHw);
+        if (gpuDecode)
+        {
+            args.AddRange(new[] { "-hwaccel", "vaapi", "-hwaccel_device", "va", "-hwaccel_output_format", "vaapi" });
+        }
+
         args.AddRange(new[]
         {
             "-re",
