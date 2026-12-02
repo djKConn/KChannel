@@ -390,8 +390,8 @@ public class QuasiTvController : ControllerBase
                                 try
                                 {
                                     var bMaxH = Math.Clamp(Config.MaxHeight, 360, 1080);
-                                    var bH = slot.Item.Height > 0 ? Math.Min(bMaxH, slot.Item.Height) : bMaxH;
-                                    var aspect = slot.Item.Width > 0 && slot.Item.Height > 0 ? slot.Item.Width / (double)slot.Item.Height : 16 / 9.0;
+                                    var bH = bMaxH; // every show is fitted into the fixed 16:9 frame
+                                    var aspect = 16 / 9.0;
                                     var bannerLogo = bugImageBroken ? null : ChannelBug.JellyfinLogo(_library, channel);
                                     banner = Banner.Filter(channel, slot, now, workDir, bannerLogo, bH, Math.Clamp(720 * aspect, 900, 1800));
                                 }
@@ -407,7 +407,7 @@ public class QuasiTvController : ControllerBase
                                 {
                                     var logo = bugImageBroken ? null : ChannelBug.JellyfinLogo(_library, channel);
                                     var maxH = Math.Clamp(Config.MaxHeight, 360, 1080);
-                                    var frameH = slot.Item.Height > 0 ? Math.Min(maxH, slot.Item.Height) : maxH;
+                                    var frameH = maxH; // every show is fitted into the fixed 16:9 frame
                                     bug = ChannelBug.Filter(channel, workDir, logo, frameH);
                                     bugUsedImage = logo is not null && bug.Length > 0;
                                 }
@@ -549,8 +549,12 @@ public class QuasiTvController : ControllerBase
         var inv = CultureInfo.InvariantCulture;
         var maxH = Math.Clamp(Config.MaxHeight, 360, 1080);
 
-        // deinterlace DVDs, square the pixels, cap the height, normalize to 29.97 fps
-        var vf = $"yadif=deint=interlaced,scale=trunc(iw*sar/2)*2:ih,setsar=1,scale=-2:'min({maxH},ih)',fps=30000/1001" + banner;
+        // Deinterlace DVDs, square the pixels, then fit every show into ONE fixed 16:9 frame (black bars as needed),
+        // the same size as the bumpers: TVs (Fire TV especially) crop or zoom when a live stream changes size.
+        var canvasW = (int)Math.Round(maxH * 16 / 9.0 / 2) * 2;
+        var vf = $"yadif=deint=interlaced,scale=trunc(iw*sar/2)*2:ih,setsar=1,"
+            + $"scale={canvasW}:{maxH}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad={canvasW}:{maxH}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,"
+            + "fps=30000/1001" + banner;
         var af = string.Empty;
 
         // Starting a program from the top (after a bumper / previous show): short fade in.
