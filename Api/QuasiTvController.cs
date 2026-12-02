@@ -369,8 +369,7 @@ public class QuasiTvController : ControllerBase
                         {
                             bumperRun = true;
                             bumperUsedLogo = bumperLogo is not null;
-                            var preRendered = bumperArgs.Count > 1 && bumperArgs[1].Contains("bumper_", StringComparison.Ordinal);
-                            _logger.LogInformation("QuasiTV: {Channel} bumper -> {Title} ({How})", channel.Name, slot.Item.Name, preRendered ? "pre-rendered" : "drawn live: not ready yet");
+                            _logger.LogInformation("QuasiTV: {Channel} bumper -> {Title}", channel.Name, slot.Item.Name);
                             await RunBumper(bumperArgs, streamSeconds, useHw, run.Token).ConfigureAwait(false);
                         }
                     }
@@ -414,28 +413,6 @@ public class QuasiTvController : ControllerBase
                                 catch (Exception ex)
                                 {
                                     _logger.LogWarning(ex, "QuasiTV: channel logo failed; playing without it");
-                                }
-                            }
-
-                            // Get the next bumper ready while this program plays (smooth background, pre-sized art).
-                            if (Config.ShowBumpers && !bumperBroken)
-                            {
-                                try
-                                {
-                                    var upcoming = ChannelScheduler.Slots(channel, slot.EndUtc, slot.EndUtc.AddHours(3))
-                                        .FirstOrDefault(x => x.StartUtc >= slot.EndUtc.AddSeconds(-1));
-                                    if (upcoming is not null && upcoming.Bumper > TimeSpan.Zero)
-                                    {
-                                        var prepLogo = bumperLogoBroken ? null : ChannelBug.JellyfinLogo(_library, channel);
-                                        var prepHeight = Math.Clamp(Config.MaxHeight, 360, 1080);
-                                        var ffmpegPath = _mediaEncoder.EncoderPath;
-                                        var prepLog = _logger;
-                                        _ = Task.Run(() => Bumper.Prepare(channel, upcoming, prepHeight, ffmpegPath, prepLogo, prepLog));
-                                    }
-                                }
-                                catch (Exception ex)
-                                {
-                                    _logger.LogDebug(ex, "QuasiTV: couldn't prepare the next bumper");
                                 }
                             }
 
@@ -627,33 +604,7 @@ public class QuasiTvController : ControllerBase
         args.AddRange(graph);
         args.AddRange(new[] { "-map", "[bv]", "-map", "[ba]" });
         args.AddRange(EncoderArgs(useHw, tsOffsetSeconds));
-
-        // Troubleshooting: save what this bumper streams (see Troubleshoot).
-        string? tee = null;
-        if (Troubleshoot.Take())
-        {
-            try
-            {
-                tee = Path.Combine(Troubleshoot.Dir, "bumper-stream.ts");
-                var pre = bumperArgs.Count > 1 && bumperArgs[1].Contains("bumper_", StringComparison.Ordinal) ? bumperArgs[1] : null;
-                if (pre is not null && System.IO.File.Exists(pre))
-                {
-                    System.IO.File.Copy(pre, Path.Combine(Troubleshoot.Dir, "bumper-prerendered.mkv"), true);
-                }
-
-                await System.IO.File.WriteAllTextAsync(
-                    Path.Combine(Troubleshoot.Dir, "bumper-command.txt"),
-                    $"{(pre is null ? "drawn live" : "pre-rendered")}\n\n" + string.Join("\n", args.Select(a => a.Contains(' ', StringComparison.Ordinal) ? "\"" + a + "\"" : a)),
-                    ct).ConfigureAwait(false);
-                _logger.LogInformation("QuasiTV: capturing this bumper for troubleshooting");
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "QuasiTV: bumper capture failed");
-            }
-        }
-
-        await Pump(args, ct, tee).ConfigureAwait(false);
+        await Pump(args, ct).ConfigureAwait(false);
     }
 
     private static List<string> HwInit(bool useHw)
@@ -695,7 +646,7 @@ public class QuasiTvController : ControllerBase
         return args;
     }
 
-    private async Task Pump(List<string> args, CancellationToken ct, string? tee = null)
+    private async Task Pump(List<string> args, CancellationToken ct)
     {
         var psi = new ProcessStartInfo(_mediaEncoder.EncoderPath)
         {
@@ -723,22 +674,7 @@ public class QuasiTvController : ControllerBase
 
         try
         {
-            if (tee is null)
-            {
-                await proc.StandardOutput.BaseStream.CopyToAsync(Response.Body, 81920, ct).ConfigureAwait(false);
-            }
-            else
-            {
-                // Same bytes to the TV and to the troubleshooting file.
-                await using var copy = new FileStream(tee, FileMode.Create, FileAccess.Write, FileShare.Read);
-                var buf = new byte[81920];
-                int n;
-                while ((n = await proc.StandardOutput.BaseStream.ReadAsync(buf, ct).ConfigureAwait(false)) > 0)
-                {
-                    await Response.Body.WriteAsync(buf.AsMemory(0, n), ct).ConfigureAwait(false);
-                    await copy.WriteAsync(buf.AsMemory(0, n), ct).ConfigureAwait(false);
-                }
-            }
+            await proc.StandardOutput.BaseStream.CopyToAsync(Response.Body, 81920, ct).ConfigureAwait(false);
 
             await proc.WaitForExitAsync(ct).ConfigureAwait(false);
         }

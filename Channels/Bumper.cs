@@ -3,7 +3,6 @@ using System.Text;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Model.Entities;
-using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.QuasiTV.Channels;
 
@@ -23,7 +22,7 @@ public static class Bumper
     public static string SoundsDir => Path.Combine(ChannelScheduler.BaseDir(), "bumper-sounds");
 
     /// <summary>ffmpeg input + filter arguments (everything before the encoder options). Output labels: [bv] video, [ba] audio.</summary>
-    public static List<string>? Build(QuasiChannel channel, Slot slot, TimeSpan offset, int height, string workDir, out TimeSpan length, string? channelLogo = null, TimeSpan endCut = default, bool prepare = false)
+    public static List<string>? Build(QuasiChannel channel, Slot slot, TimeSpan offset, int height, string workDir, out TimeSpan length, string? channelLogo = null, TimeSpan endCut = default)
     {
         length = slot.Bumper - offset - endCut;
         var fonts = Banner.FontDir();
@@ -51,9 +50,7 @@ public static class Bumper
         var fps = "30000/1001";
         var frames = (int)Math.Ceiling(d * 30000 / 1001.0);
 
-        // The background is composed ONCE at screen size. With a prepared background (rendered during the
-        // previous program by Prepare, with a smooth sub-pixel zoom) the bumper just plays that file;
-        // otherwise it holds the composed frame still (no zoompan: it shakes and stalls the start).
+        // The background is composed ONCE at screen size from one frame and held still (cheap; no zoom).
         var cw = w;
         var ch = h;
         var assets = Assets(cw, ch);
@@ -71,11 +68,8 @@ public static class Bumper
 
         Directory.CreateDirectory(workDir);
         var fileNo = 0;
-        // Everything that decides how the bumper looks, for naming its pre-rendered file.
-        var keyParts = new List<string> { "v3", $"{w}x{h}", totalS };
         string Txt(string text)
         {
-            keyParts.Add("t:" + text);
             var f = Path.Combine(workDir, $"b{fileNo++}.txt");
             File.WriteAllText(f, text, new UTF8Encoding(false));
             return f;
@@ -144,7 +138,6 @@ public static class Bumper
         // ---- inputs: 0 art, 1 mask, 2 scrim, 3 audio, then logo / thumbnails
         var args = new List<string>();
         var image = Backdrop(item);
-        keyParts.Add($"bg:{image}|{Stamp(image)}");
         if (image is not null)
         {
             args.AddRange(new[] { "-i", image });
@@ -169,7 +162,7 @@ public static class Bumper
 
         var nextInput = 4;
         var g = new StringBuilder();   // everything but the background
-        var gbg = new StringBuilder(); // the background (differs between pre-rendering and live)
+        var gbg = new StringBuilder(); // the background
 
         // A still image, scaled once, repeated so it can fade in cheaply. Returns its label.
         string Still(string path, string label, double bw, double bh, bool cover, double fadeAt)
@@ -177,7 +170,6 @@ public static class Bumper
             var iw = (int)Math.Round(bw * s / 2) * 2;
             var ih = (int)Math.Round(bh * s / 2) * 2;
 
-            keyParts.Add($"img:{path}|{Stamp(path)}|{iw}x{ih}|{cover}");
             args.AddRange(new[] { "-i", path });
             var scale = cover
                 ? $"scale={iw}:{ih}:force_original_aspect_ratio=increase:flags=lanczos,crop={iw}:{ih}"
@@ -189,12 +181,6 @@ public static class Bumper
         // ---- background: pre-rendering gets the smooth sub-pixel push-in; drawn live, it holds still (cheap)
         gbg.Append(BackgroundChain(w, h, "0:v", "1:v", "2:v"));
         gbg.Append(CultureInfo.InvariantCulture, $",loop=loop={frames - 1}:size=1,settb=AVTB,setpts=N/({fps})/TB,fps={fps}");
-        if (prepare)
-        {
-            var k = $"0.025*in/{frames.ToString(inv)}";
-            gbg.Append(CultureInfo.InvariantCulture, $",perspective=x0='W*{k}':y0='H*{k}':x1='W-W*{k}':y1='H*{k}':x2='W*{k}':y2='H-H*{k}':x3='W-W*{k}':y3='H-H*{k}':interpolation=cubic:eval=frame");
-        }
-
         gbg.Append(",format=yuv420p[bg];");
 
         var feature = ep is null; // movies (and anything that is not an episode) get the Feature Presentation card
@@ -491,16 +477,14 @@ public static class Bumper
 
             var idChain = id.Count > 0 ? string.Join(",", id) + "," : string.Empty;
             g.Append(CultureInfo.InvariantCulture, $"[id2]{idChain}fade=t=in:st=0:d=0.25,fade=t=out:st={Num(identSecs - 0.3)}:d=0.3,format=yuv420p,setsar=1[idv];");
-            g.Append("[idv][up]concat=n=2:v=1:a=0,");
+            // No join: the card gets a lead-in of the channel ID's length and the channel ID plays on top of it,
+            // so the bumper is one continuous video (joining two clips made TVs go black at the seam).
+            g.Append(CultureInfo.InvariantCulture, $"[up]tpad=start_duration={idS}:color=black[upp];[upp][idv]overlay=eof_action=pass:format=auto,");
         }
         else
         {
             g.Append("[up]");
         }
-
-        // The finished bumper's file: named from everything that decides its look (not where it starts or ends).
-        keyParts.Add(g.ToString().Replace(workDir, string.Empty, StringComparison.Ordinal));
-        var full = Path.Combine(PrepDir, $"bumper_{Key(string.Join("\u0001", keyParts))}.mkv");
 
         // endCut > 0: end early (absorbs a small delay carried over from the program before; see the controller).
         var trimEnd = endCut > TimeSpan.Zero ? $":end={(total - endCut.TotalSeconds).ToString("0.000", inv)}" : string.Empty;
@@ -516,57 +500,11 @@ public static class Bumper
                 + $"atrim=start={startS}{trimEnd},asetpts=PTS-STARTPTS,arealtime[ba]";
         }
 
-        if (prepare)
-        {
-            // Render the whole picture to a file (video only; the stinger is mixed when it airs).
-            if (File.Exists(full))
-            {
-                return null; // already done
-            }
-
-            g.Append("format=yuv420p[bv]");
-            args.AddRange(new[] { "-filter_complex", gbg.ToString() + g, "-map", "[bv]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p", "-an", full + ".tmp.mkv" });
-            return args;
-        }
-
-        if (File.Exists(full))
-        {
-            // Pre-rendered while the program before it played: just play it (almost no work, so no stall).
-            try
-            {
-                File.SetLastWriteTimeUtc(full, DateTime.UtcNow);
-            }
-            catch (Exception)
-            {
-                // only affects cleanup
-            }
-
-            var ready = new List<string> { "-i", full };
-            if (sound is not null)
-            {
-                ready.AddRange(new[] { "-i", sound });
-            }
-            else
-            {
-                ready.AddRange(new[] { "-f", "lavfi", "-t", totalS, "-i", "anullsrc=r=48000:cl=stereo" });
-            }
-
-            var graph = $"[0:v]trim=start={startS}{trimEnd},setpts=PTS-STARTPTS,realtime,format=yuv420p[bv];" + Audio(1);
-            ready.AddRange(new[] { "-filter_complex", graph });
-            return ready;
-        }
-
-        // Not prepared (e.g. tuned in just before it): draw it live.
         g.Append(CultureInfo.InvariantCulture, $"trim=start={startS}{trimEnd},setpts=PTS-STARTPTS,realtime,format=yuv420p[bv];");
         g.Append(Audio(3));
         args.AddRange(new[] { "-filter_complex", gbg.ToString() + g });
         return args;
     }
-
-    /// <summary>Where prepared bumper files live (shared by every stream; old files are cleared by Prepare).</summary>
-    public static string PrepDir => Path.Combine(Path.GetTempPath(), "cablepackage-prep");
-
-    private static readonly HashSet<string> Preparing = new();
 
     /// <summary>
     /// The composed background frame (sharp middle, blurred and darkened edges, vignette, scrim) from the art at
@@ -582,167 +520,6 @@ public static class Bumper
         sb.Append(CultureInfo.InvariantCulture, $"color=c=black:s={w}x{h}:d=1,format=yuva420p[zk];[{scrim}]format=gray[zsm];[zk][zsm]alphamerge[zscr];");
         sb.Append("[zbg][zscr]overlay=format=auto:shortest=1");
         return sb.ToString();
-    }
-
-    /// <summary>
-    /// Render <paramref name="slot"/>'s whole bumper (channel ID + card, smooth zoom) to a video file ahead of time;
-    /// call during the program before it. Runs at low priority; if it isn't ready when the bumper airs, it's drawn live.
-    /// </summary>
-    public static void Prepare(QuasiChannel channel, Slot slot, int height, string ffmpeg, string? channelLogo, ILogger? log = null)
-    {
-        var dry = Path.Combine(PrepDir, "dry-" + Guid.NewGuid().ToString("N"));
-        string? final = null;
-        try
-        {
-            Directory.CreateDirectory(PrepDir);
-            Cleanup();
-            var args = Build(channel, slot, TimeSpan.Zero, height, dry, out _, channelLogo, default, prepare: true);
-            if (args is null)
-            {
-                return; // already rendered, or nothing to render
-            }
-
-            var tmp = args[^1];
-            final = tmp[..^".tmp.mkv".Length];
-            lock (Preparing)
-            {
-                if (!Preparing.Add(final))
-                {
-                    final = null;
-                    return; // another stream is already rendering it
-                }
-            }
-
-            var full = new List<string> { "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-threads", "2" };
-            full.AddRange(args);
-            var started = DateTime.UtcNow;
-            log?.LogInformation("QuasiTV: {Channel} pre-rendering the bumper for {Title} (airs {At:HH:mm} UTC)", channel.Name, slot.Item.Name, slot.StartUtc);
-            var (ok, err) = RunTool(ffmpeg, full, TimeSpan.FromMinutes(10));
-            if (ok && File.Exists(tmp))
-            {
-                File.Move(tmp, final, true);
-                log?.LogInformation("QuasiTV: {Channel} bumper for {Title} ready ({Seconds:0} s to render)", channel.Name, slot.Item.Name, (DateTime.UtcNow - started).TotalSeconds);
-            }
-            else
-            {
-                TryDelete(tmp);
-                log?.LogWarning("QuasiTV: {Channel} couldn't pre-render the bumper for {Title}; it will be drawn live. ffmpeg: {Error}", channel.Name, slot.Item.Name, string.IsNullOrWhiteSpace(err) ? "(timed out or no output)" : err);
-            }
-        }
-        catch (Exception ex)
-        {
-            log?.LogWarning(ex, "QuasiTV: {Channel} bumper pre-render failed; it will be drawn live", channel.Name);
-        }
-        finally
-        {
-            if (final is not null)
-            {
-                lock (Preparing)
-                {
-                    Preparing.Remove(final);
-                }
-            }
-
-            try
-            {
-                Directory.Delete(dry, true);
-            }
-            catch (Exception)
-            {
-                // ignore
-            }
-        }
-    }
-
-    private static (bool Ok, string Error) RunTool(string ffmpeg, IEnumerable<string> args, TimeSpan timeout)
-    {
-        var psi = new System.Diagnostics.ProcessStartInfo(ffmpeg)
-        {
-            RedirectStandardError = true,
-            RedirectStandardOutput = true,
-            UseShellExecute = false
-        };
-        foreach (var a in args)
-        {
-            psi.ArgumentList.Add(a);
-        }
-
-        using var p = System.Diagnostics.Process.Start(psi);
-        if (p is null)
-        {
-            return (false, "ffmpeg didn't start");
-        }
-
-        try
-        {
-            p.PriorityClass = System.Diagnostics.ProcessPriorityClass.BelowNormal;
-        }
-        catch (Exception)
-        {
-            // not allowed here: run at normal priority
-        }
-
-        var stderr = p.StandardError.ReadToEndAsync();
-        _ = p.StandardOutput.ReadToEndAsync();
-        if (!p.WaitForExit((int)timeout.TotalMilliseconds))
-        {
-            try
-            {
-                p.Kill(true);
-            }
-            catch (Exception)
-            {
-                // already gone
-            }
-
-            return (false, "timed out");
-        }
-
-        var text = stderr.Wait(2000) ? stderr.Result.Trim() : string.Empty;
-        return (p.ExitCode == 0, text.Length > 600 ? text[^600..] : text);
-    }
-
-    /// <summary>Remove prepared files nobody has used for a few hours.</summary>
-    private static void Cleanup()
-    {
-        try
-        {
-            foreach (var f in Directory.GetFiles(PrepDir).Where(f => DateTime.UtcNow - File.GetLastWriteTimeUtc(f) > TimeSpan.FromHours(6)))
-            {
-                TryDelete(f);
-            }
-        }
-        catch (Exception)
-        {
-            // ignore
-        }
-    }
-
-    private static void TryDelete(string path)
-    {
-        try
-        {
-            File.Delete(path);
-        }
-        catch (Exception)
-        {
-            // ignore
-        }
-    }
-
-    private static string Key(string text)
-        => Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(Encoding.UTF8.GetBytes(text)))[..16];
-
-    private static string Stamp(string? path)
-    {
-        try
-        {
-            return path is not null && File.Exists(path) ? File.GetLastWriteTimeUtc(path).Ticks.ToString(CultureInfo.InvariantCulture) : "0";
-        }
-        catch (Exception)
-        {
-            return "0";
-        }
     }
 
     /// <summary>Letter-spaced caps for labels ("F E A T U R E"); drawtext has no tracking option.</summary>

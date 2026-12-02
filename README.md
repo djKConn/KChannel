@@ -23,7 +23,7 @@
 - **Feature Presentation** card for movies, with letterbox bars, poster, year, rating, runtime, genres and synopsis.
 - **Cable-box info banner** when you tune in: channel block, what's on now with a progress bar and minutes left, what's next, the clock and rating badges.
 - **Corner channel logo** during programs: your channel logo, number, name or custom text, in any corner.
-- Bumpers are **pre-rendered while the previous program plays**, so they play smoothly and never clip the start of the next show.
+- Bumpers are one continuous, lightweight video drawn on the fly, and never clip the start of the next show.
 - **Per-channel color and tagline**, a global accent color, and a **1080p** picture-quality option for sharper text and logos.
 
 **Time-of-day programming**

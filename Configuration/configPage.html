@@ -262,13 +262,7 @@
                                 <option value="NumberName">Channel number and name</option>
                             </select></div>
                             <p class="cf-hint">Movies get a Feature Presentation card instead of Coming Up Next. Each channel's color and tagline are set on its own page.</p>
-                            <h3>Troubleshooting</h3>
-                            <p class="cf-hint">Saves an exact copy of what the plugin streams during the next bumper on any channel, plus the pre-rendered file it played, so problems seen on a TV can be inspected.</p>
-                            <div class="cf-bar">
-                                <button type="button" class="cf-btn" id="CfCaptureArm">Capture the next bumper</button>
-                                <span class="cf-hint" id="CfCaptureStatus" style="margin:0;"></span>
-                            </div>
-                            <div id="CfCaptureFiles"></div>
+
                             <h3>On-air look</h3>
                             <div class="checkboxContainer"><label><input is="emby-checkbox" type="checkbox" id="ShowChannelBug" /><span>Show the channel logo in the corner while programs play</span></label></div>
                             <div class="selectContainer"><select is="emby-select" id="ChannelBugContent" label="Logo shows">
@@ -1014,27 +1008,6 @@
                         blk = null; $('#CfBlockEditor').style.display = 'none'; loadDetail(current, true);
                     }, function () { toast('Couldn\'t save: check the days and times'); });
                 });
-
-                // ---- troubleshooting capture
-                var captureTimer = null;
-                function captureRefresh() {
-                    getJson('capture/status').then(function (st) {
-                        var when = st.capturedUtc ? new Date(st.capturedUtc).toLocaleTimeString() : '';
-                        $('#CfCaptureStatus').textContent = st.armed ? 'Waiting for the next bumper on any channel…'
-                            : st.capturedUtc ? 'Captured a bumper at ' + when + '. Download the files below.' : '';
-                        $('#CfCaptureFiles').innerHTML = (st.files || []).map(function (f) {
-                            var url = ApiClient.getUrl('QuasiTV/admin/capture/file/' + f.name, { api_key: ApiClient.accessToken() });
-                            return '<div class="cf-res"><span style="flex:1">' + esc(f.name) + ' <span class="cf-hint" style="margin:0">' + (f.size / 1048576).toFixed(1) + ' MB</span></span>'
-                                + '<a class="cf-btn" href="' + esc(url) + '" download="' + esc(f.name) + '">Download</a></div>';
-                        }).join('');
-                        clearTimeout(captureTimer);
-                        if (st.armed || (st.capturedUtc && new Date() - new Date(st.capturedUtc) < 60000)) { captureTimer = setTimeout(captureRefresh, 5000); }
-                    });
-                }
-                $('#CfCaptureArm').addEventListener('click', function () {
-                    send('POST', 'capture/arm').then(function () { toast('Armed: the next bumper will be captured'); captureRefresh(); });
-                });
-                captureRefresh();
 
                 $('#CfAccent').addEventListener('change', function () {
                     var v = this.value;
