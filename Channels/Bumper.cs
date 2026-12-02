@@ -22,7 +22,7 @@ public static class Bumper
     public static string SoundsDir => Path.Combine(ChannelScheduler.BaseDir(), "bumper-sounds");
 
     /// <summary>ffmpeg input + filter arguments (everything before the encoder options). Output labels: [bv] video, [ba] audio.</summary>
-    public static List<string>? Build(QuasiChannel channel, Slot slot, TimeSpan offset, int height, string workDir, out TimeSpan length, string? channelLogo = null, TimeSpan endCut = default)
+    public static List<string>? Build(QuasiChannel channel, Slot slot, TimeSpan offset, int height, string workDir, out TimeSpan length, string? channelLogo = null, TimeSpan endCut = default, bool noArt = false)
     {
         length = slot.Bumper - offset - endCut;
         var fonts = Banner.FontDir();
@@ -137,7 +137,7 @@ public static class Bumper
 
         // ---- inputs: 0 art, 1 mask, 2 scrim, 3 audio, then logo / thumbnails
         var args = new List<string>();
-        var image = Backdrop(item);
+        var image = noArt ? null : Backdrop(item);
         if (image is not null)
         {
             args.AddRange(new[] { "-i", image });
@@ -197,7 +197,7 @@ public static class Bumper
             y += 44;
 
             // ---- show logo art, or the title in big type
-            var logo = Image(owner, ImageType.Logo) ?? Image(item, ImageType.Logo);
+            var logo = noArt ? null : Image(owner, ImageType.Logo) ?? Image(item, ImageType.Logo);
             if (logo is not null)
             {
                 overlays.Add((Still(logo, "logo", 600, 170, false, 0.45), Px(Left), $"{Px(y)}+{Px(170)}-overlay_h"));
@@ -297,7 +297,7 @@ public static class Bumper
                     var cx = Left + (i * (cardW + 16));
                     draws.Add($"drawbox=x={Px(cx)}:y={Px(cy)}:w={Px(cardW)}:h={Px(83)}:color=white@0.08:t=fill:enable='gte(t\\,1.2)'");
                     var tx = cx + 14;
-                    var thumb = Thumbnail(next.Item);
+                    var thumb = noArt ? null : Thumbnail(next.Item);
                     if (thumb is not null)
                     {
                         overlays.Add((Still(thumb, $"th{i}", 112, 63, true, 1.2), Px(cx + 10), Px(cy + 10)));
@@ -335,7 +335,7 @@ public static class Bumper
             var cur = "bg";
             const double PosterX = 120, PosterY = 150, PosterW = 280, PosterH = 420;
             double tx = 120;
-            var poster = Image(item, ImageType.Primary);
+            var poster = noArt ? null : Image(item, ImageType.Primary);
             if (poster is not null)
             {
                 var pl = Still(poster, "poster", PosterW, PosterH, true, 0.35);
@@ -522,6 +522,10 @@ public static class Bumper
         return sb.ToString();
     }
 
+    /// <summary>Image formats ffmpeg can read (artwork in others, like SVG logos, is skipped).</summary>
+    internal static bool Readable(string path)
+        => Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".webp" or ".bmp" or ".gif" or ".tif" or ".tiff";
+
     /// <summary>Letter-spaced caps for labels ("F E A T U R E"); drawtext has no tracking option.</summary>
     private static string Spaced(string text) => string.Join(" ", text.ToCharArray());
 
@@ -585,7 +589,7 @@ public static class Bumper
             if (item.HasImage(type, 0))
             {
                 var p = item.GetImagePath(type, 0);
-                if (!string.IsNullOrEmpty(p) && File.Exists(p))
+                if (!string.IsNullOrEmpty(p) && File.Exists(p) && Readable(p))
                 {
                     return p;
                 }
@@ -611,7 +615,7 @@ public static class Bumper
                     if (candidate.HasImage(type, 0))
                     {
                         var p = candidate.GetImagePath(type, 0);
-                        if (!string.IsNullOrEmpty(p) && File.Exists(p))
+                        if (!string.IsNullOrEmpty(p) && File.Exists(p) && Readable(p))
                         {
                             return p;
                         }

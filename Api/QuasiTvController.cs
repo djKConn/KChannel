@@ -295,6 +295,7 @@ public class QuasiTvController : ControllerBase
         var bugImageBroken = false;
         var bugUsedImage = false;
         var bumperLogoBroken = false;
+        string? noArtSlot = null; // the bumper being retried without artwork
 
         try
         {
@@ -357,14 +358,14 @@ public class QuasiTvController : ControllerBase
                         string? bumperLogo = null;
                         try
                         {
-                            bumperLogo = bumperLogoBroken ? null : ChannelBug.JellyfinLogo(_library, channel);
+                            bumperLogo = bumperLogoBroken || noArtSlot == slotKey ? null : ChannelBug.JellyfinLogo(_library, channel);
                         }
                         catch (Exception)
                         {
                             bumperLogo = null;
                         }
 
-                        var bumperArgs = Bumper.Build(channel, slot, bumperOffset, Math.Clamp(Config.MaxHeight, 360, 1080), Path.Combine(workDir, "bumper"), out _, bumperLogo, endCut: bumperEndCut);
+                        var bumperArgs = Bumper.Build(channel, slot, bumperOffset, Math.Clamp(Config.MaxHeight, 360, 1080), Path.Combine(workDir, "bumper"), out _, bumperLogo, endCut: bumperEndCut, noArt: noArtSlot == slotKey);
                         if (bumperArgs is not null)
                         {
                             bumperRun = true;
@@ -446,10 +447,11 @@ public class QuasiTvController : ControllerBase
                 var expectedMin = TimeSpan.FromSeconds(Math.Min(3, remaining.TotalSeconds * 0.5));
                 if (ran < expectedMin)
                 {
-                    if (bumperRun && bumperUsedLogo && !bumperLogoBroken)
+                    if (bumperRun && noArtSlot != slotKey)
                     {
-                        _logger.LogWarning("QuasiTV: bumper with the channel's logo image failed on {Channel}; using the text chip instead", channel.Name);
-                        bumperLogoBroken = true;
+                        // Usually an image ffmpeg can't read: retry this bumper once with no artwork before giving up on bumpers.
+                        _logger.LogWarning("QuasiTV: bumper failed on {Channel}; retrying it without artwork", channel.Name);
+                        noArtSlot = slotKey;
                         continue;
                     }
 

@@ -178,7 +178,7 @@ public static class ChannelBug
             if (item.HasImage(type, 0))
             {
                 var p = item.GetImagePath(type, 0);
-                if (!string.IsNullOrEmpty(p) && File.Exists(p))
+                if (!string.IsNullOrEmpty(p) && File.Exists(p) && Bumper.Readable(p))
                 {
                     return p;
                 }
